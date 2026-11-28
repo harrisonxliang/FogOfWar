@@ -1,6 +1,6 @@
 """PyTorch model B: bidirectional transformer denoiser for masked discrete diffusion.
 
-Inputs (int64): cur/last/age/xt [B,64], inv [B,7], ply [B], to_move [B].
+Inputs (int64): cur/last/age/xt [B,64] (last vocab: see belief/features.py), inv [B,7], ply [B], to_move [B].
 Output: logits [B,64,7] over {empty, enemy P N B R Q K} for every square
 (only unseen squares are meaningful). No time embedding: MDLM's SUBS
 parameterisation is time-independent.
@@ -16,7 +16,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-N_CUR, N_LAST, N_AGE, N_XT, N_OUT = 14, 8, 6, 9, 7
+N_CUR, N_LAST, N_AGE, N_XT, N_OUT = 14, 9, 6, 9, 7
+LEGACY_N_LAST = 8      # checkpoints from before the capture-square code (last = 8)
 MASK, VIS = 7, 8
 N_INV, N_COUNT, N_PLY = 7, 10, 32
 
@@ -33,6 +34,7 @@ class ModelConfig:
     use_inv: bool = True
     use_last: bool = True
     use_age: bool = True
+    n_last: int = N_LAST   # last-seen vocabulary; LEGACY_N_LAST for pre-capture-mark models
 
 
 class Block(nn.Module):
@@ -61,7 +63,7 @@ class BeliefDenoiser(nn.Module):
         self.cfg = cfg
         d = cfg.d_model
         self.cur = nn.Embedding(N_CUR, d)
-        self.last = nn.Embedding(N_LAST, d)
+        self.last = nn.Embedding(cfg.n_last, d)
         self.age = nn.Embedding(N_AGE, d)
         self.xt = nn.Embedding(N_XT, d)
         self.pos = nn.Embedding(64, d)
@@ -118,7 +120,7 @@ def config_for_params(target: float) -> ModelConfig:
 
 def build(cfg: ModelConfig | dict) -> BeliefDenoiser:
     if isinstance(cfg, dict):
-        cfg = ModelConfig(**cfg)
+        cfg = ModelConfig(**{'n_last': LEGACY_N_LAST, **cfg})   # saved configs without n_last are legacy
     return BeliefDenoiser(cfg)
 
 

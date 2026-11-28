@@ -64,14 +64,14 @@ def true_enemy_counts(canon_board: np.ndarray) -> np.ndarray:
     return counts
 
 
-def game_examples(replay: dict, strict: bool = True) -> tuple[dict[str, np.ndarray], Counter]:
+def game_examples(replay: dict, strict: bool = True, capture_marks: bool = False) -> tuple[dict[str, np.ndarray], Counter]:
     """All (t, viewer) examples of one game plus check statistics."""
     frames = replay['frames']
     stats = Counter()
     rows = {k: [] for k in ('cur', 'last', 'age', 'tgt', 'inv', 'ply', 'to_move', 'viewer', 't', 'promo', 'exceeds')}
     for viewer_is_white in (True, False):
         key = 'white' if viewer_is_white else 'black'
-        tracker = ViewTracker(viewer_is_white)
+        tracker = ViewTracker(viewer_is_white, capture_marks=capture_marks)
         enemy_promoted = False
         for t, frame in enumerate(frames):
             if frame['ply'] != t:
@@ -86,6 +86,19 @@ def game_examples(replay: dict, strict: bool = True) -> tuple[dict[str, np.ndarr
             tracker.observe(frame[key])
             f = tracker.features()
             board = canonical_cur(frame['board'], viewer_is_white)   # full board, never '?'
+
+            # --- capture marks must name a square that holds an enemy piece (of the
+            # inferred type when typed); a wrong typed mark is a logic error
+            for sq, typ in tracker.marks:
+                stats['capture_marks'] += 1
+                stats['capture_marks_typed'] += typ is not None
+                if board[sq] < ENEMY0:
+                    stats['capture_mark_wrong_square'] += 1
+                elif typ is not None and board[sq] - ENEMY0 + 1 != typ:
+                    stats['capture_mark_wrong_type'] += 1
+                    if strict:
+                        raise FeatureCheckError(f'{replay.get("id")} t={t} {key}: capture mark type {typ} '
+                                                f'!= true {board[sq] - ENEMY0 + 1}')
 
             # --- checks against the true board -----------------------------
             vis = f.cur != UNSEEN
@@ -159,14 +172,14 @@ def _game_meta(replay: dict, path: Path) -> dict:
     }
 
 
-def _work(path_str: str, strict: bool):
+def _work(path_str: str, strict: bool, capture_marks: bool = False):
     path = Path(path_str)
     try:
         replay = load_replay(path)
         meta = _game_meta(replay, path)
         if replay.get('rulesVersion') not in (None, 'fow-v1'):
             return meta, None, Counter(skipped_rules=1), None
-        arrays, stats = game_examples(replay, strict)
+        arrays, stats = game_examples(replay, strict, capture_marks)
         return meta, arrays, stats, None
     except FeatureCheckError as err:
         return {'id': path.name}, None, Counter(failed_games=1), str(err)
@@ -233,6 +246,9 @@ def main():
     ap.add_argument('--shard-examples', type=int, default=500_000)
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--no-strict', action='store_true', help='count inventory mismatches instead of failing')
+    ap.add_argument('--capture-marks', action='store_true',
+                    help='mark squares where the viewer lost a piece (last code 8 / inferred type); '
+                         'models trained on these shards need ViewTracker(capture_marks=True)')
     args = ap.parse_args()
 
     paths = sorted(p for d in args.src for p in list(d.glob('*.json')) + list(d.glob('*.json.gz')))
@@ -245,7 +261,8 @@ def main():
     errors = []
     with ProcessPoolExecutor(args.workers) as pool:
         for k, (meta, arrays, st, err) in enumerate(
-                pool.map(_work, map(str, paths), [not args.no_strict] * len(paths), chunksize=16), 1):
+                pool.map(_work, map(str, paths), [not args.no_strict] * len(paths),
+                         [args.capture_marks] * len(paths), chunksize=16), 1):
             stats.update(st)
             if err:
                 errors.append(err)
@@ -292,7 +309,7 @@ def main():
 
     ex = max(stats['examples'], 1)
     report = {
-        'src': [str(s) for s in args.src], 'n_files': len(paths), 'splits': summary, 'split_info': split_info,
+        'src': [str(s) for s in args.src], 'capture_marks': args.capture_marks, 'n_files': len(paths), 'splits': summary, 'split_info': split_info,
         'checks': {
             **{k: int(v) for k, v in stats.items()},
             'inv_mismatch_rate_excl_promo': stats['inv_mismatch'] / max(ex - stats['promo_examples'], 1),

@@ -23,7 +23,7 @@ import torch
 from belief.dataset import load_shards
 from belief.eval import load_checkpoint
 from belief.features import view_from_arrays
-from belief.model import MASK, N_AGE, N_CUR, N_LAST, N_OUT, N_XT, VIS
+from belief.model import MASK, N_AGE, N_CUR, N_OUT, N_XT, VIS
 from belief.sampler import INPUT_NAMES, DiffusionBelief, SamplerConfig, make_session
 
 OPSET = 17
@@ -104,7 +104,9 @@ def main():
         'onnx': args.out.name, 'opset': OPSET, 'size_bytes': args.out.stat().st_size,
         'inputs': {k: ['B', 64] for k in ('cur', 'last', 'age', 'xt')} | {'inv': ['B', 7], 'ply': ['B'], 'to_move': ['B']},
         'output': {'logits': ['B', 64, N_OUT]},
-        'vocab': {'cur': N_CUR, 'last': N_LAST, 'age': N_AGE, 'xt': N_XT, 'out': N_OUT, 'MASK': MASK, 'VIS': VIS},
+        'vocab': {'cur': N_CUR, 'last': model.cfg.n_last, 'age': N_AGE, 'xt': N_XT, 'out': N_OUT, 'MASK': MASK, 'VIS': VIS},
+        # play-time feature contract: build views with ViewTracker(viewer_is_white, capture_marks=...)
+        'tracker': {'capture_marks': bool(json.loads((Path(data_dir) / 'meta.json').read_text()).get('capture_marks', False))},
         'model_config': ckpt['model_config'], 'train_config': ckpt['train_config'], 'step': ckpt['step'],
         'training_git': ckpt.get('git'), 'val': ckpt.get('val'), 'run': str(args.run),
         'parity': {'max_abs_logit_diff': max_diff, 'n': args.n_parity, 'logits_pass': logit_ok,

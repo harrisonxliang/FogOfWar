@@ -216,3 +216,95 @@ def test_board_round_trip(path):
             truth = canonical_target(fr['board'], f)
             fill = np.where(truth <= 6, truth, 0)
             assert board_from_canonical(fill, f) == fr['board']
+
+
+# --- capture marks ----------------------------------------------------------------
+
+def track(replay, white=True):
+    """Run a capture-marking tracker over a replay; returns the per-frame marks and the tracker."""
+    tracker = ViewTracker(white, capture_marks=True)
+    marks = []
+    for t, frame in enumerate(replay['frames']):
+        if t > 0 and (t % 2 == 1) == white:
+            tracker.own_move(frame['move'])
+        tracker.observe(frame['white' if white else 'black'])
+        marks.append(list(tracker.marks))
+    return marks, tracker
+
+
+def test_capture_by_unseen_piece_marks_square_type_unknown():
+    # Black's rook on b8 (hidden from White) takes the knight on b5, which then goes dark
+    marks, tr = track(play(['h1g1', 'b8b5'], '1r2k3/8/8/1N6/8/8/8/7K w - - 0 1'))
+    assert marks[2] == [(chess.B5, None)]
+    f = tr.features()
+    assert f.cur[chess.B5] == 0 and f.last[chess.B5] == 8 and f.age[chess.B5] == 1
+
+
+def test_capture_by_piece_seen_leaving_records_its_type():
+    # the bishop on a7 sees the rook on b8 before and b8 empty after, but not b5
+    marks, tr = track(play(['h1g1', 'b8b5'], '1r2k3/B7/8/1N6/8/8/8/7K w - - 0 1'))
+    assert marks[2] == [(chess.B5, 4)]
+    f = tr.features()
+    assert f.last[chess.B5] == 5 and f.age[chess.B5] == 1          # last code 5 = enemy rook
+
+
+def test_capture_onto_a_visible_square_needs_no_mark():
+    marks, tr = track(play(['h1g1', 'b8b5'], '1r2k3/8/8/1N5R/8/8/8/7K w - - 0 1'))
+    assert marks[2] == [] and tr.features().cur[chess.B5] == 11    # rook on h5 sees the capturer
+
+
+def test_piece_captured_on_the_square_it_just_moved_to():
+    marks, _ = track(play(['a3b5', 'b8b5'], '1r2k3/8/8/8/8/N7/8/7K w - - 0 1'))
+    assert marks[1] == [] and marks[2] == [(chess.B5, None)]       # a3 is not "lost": the knight moved
+
+
+def test_castling_is_not_a_capture():
+    marks, _ = track(play(['e1g1', 'e8g8', 'f1f2', 'a8a7', 'a1a2'], 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1'))
+    assert all(m == [] for m in marks)
+    marks, _ = track(play(['e1c1', 'e8c8'], 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1'), white=False)
+    assert all(m == [] for m in marks)
+
+
+def test_en_passant_capture_marks_the_square_behind():
+    # e2-e4, then d4xe3 e.p.; the bishop on b2 saw the d4 pawn leave
+    marks, tr = track(play(['e2e4', 'd4e3'], '4k3/8/8/8/3p4/8/1B2P3/4K3 w - - 0 1'))
+    assert marks[2] == [(chess.E3, 1)]
+    assert tr.features().last[chess.E3] == 2
+
+
+def test_capture_promotion_marks_type_unknown():
+    # b2xa1=Q: the knight on d1 saw the pawn leave b2, but the capturer is now a promoted piece
+    marks, _ = track(play(['e1f2', 'b2a1q'], '4k3/8/8/8/8/8/1p6/R2NK3 w - - 0 1'))
+    assert marks[2] == [(chess.A1, None)]
+
+
+def test_black_viewer_capture_marks_in_canonical_squares():
+    # mirror of the first test: White's rook takes Black's knight on b4
+    marks, tr = track(play(['b1b4'], '7k/8/8/8/1n6/8/8/1R2K3 w - - 0 1'), white=False)
+    canon = chess.B4 ^ 56
+    assert marks[1] == [(canon, None)] and tr.features().last[canon] == 8
+
+
+def test_missing_own_move_is_an_error_with_capture_marks():
+    replay = play(['h1g1', 'b8b5'], '1r2k3/8/8/1N6/8/8/8/7K w - - 0 1')
+    tracker = ViewTracker(True, capture_marks=True)
+    tracker.observe(replay['frames'][0]['white'])
+    with pytest.raises(ValueError, match='own_move'):
+        tracker.observe(replay['frames'][1]['white'])
+
+
+def test_capture_marks_off_by_default_keeps_legacy_codes():
+    _, tr = track(play(['h1g1', 'b8b5'], '1r2k3/8/8/1N6/8/8/8/7K w - - 0 1'))
+    legacy = ViewTracker(True)
+    for t, frame in enumerate(play(['h1g1', 'b8b5'], '1r2k3/8/8/1N6/8/8/8/7K w - - 0 1')['frames']):
+        if t == 1:
+            legacy.own_move(frame['move'])
+        legacy.observe(frame['white'])
+    assert legacy.features().last.max() <= 7 and tr.features().last.max() == 8
+
+
+@pytest.mark.parametrize('path', replay_paths(150), ids=lambda p: p.name)
+def test_replay_capture_marks_are_right(path):
+    """Every typed capture mark names the true piece (game_examples raises otherwise)."""
+    _, stats = game_examples(load_replay(path), strict=True, capture_marks=True)
+    assert stats['capture_mark_wrong_type'] == 0

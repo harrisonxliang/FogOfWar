@@ -10,13 +10,24 @@ is parity in canonical coordinates: LIGHT[sq] = (file + rank) % 2 == 1.
 
 Per-square codes (uint8, canonical square order a1..h8):
   cur   14: 0 unseen, 1 visible empty, 2-7 own P N B R Q K, 8-13 visible enemy P N B R Q K
-  last   8: 0 never seen, 1 seen with no enemy piece, 2-7 enemy P N B R Q K
+  last   9: 0 never seen, 1 seen with no enemy piece, 2-7 enemy P N B R Q K,
+            8 enemy piece of unknown type (capture marks only, see below)
   age    6: 0 visible now, 1, 2, 3 (3-5 plies), 4 (6+), 5 never seen
 Globals:
   inv    7: enemy P, N, light B, dark B, R, Q, K = enemy start set minus the
             enemy pieces the viewer has captured (unseen promotions not reflected)
   ply    min(t // 8, 31) where t = frame index (plies played so far)
   to_move 1 if the viewer moves next
+
+Capture marks (ViewTracker(capture_marks=True)): when one of the viewer's own
+pieces disappears without the viewer moving it, an enemy piece captured it and
+now stands on that square. If the square is no longer visible, last records
+the capturer there with age 1 ply: its type if exactly one enemy piece was seen
+leaving its square this ply (and could reach the capture square), else code 8.
+A pawn that captures onto the viewer's back rank promotes, so it is code 8.
+En passant (the capturing pawn seen leaving): the mark goes one rank behind
+the captured pawn, where the capturer stands.
+Off by default so models trained without marks (last vocab 8) keep working.
 """
 from __future__ import annotations
 
@@ -25,7 +36,8 @@ from dataclasses import dataclass
 import numpy as np
 
 PIECES = 'PNBRQK'                      # piece type k (1..6) is PIECES[k-1]
-N_CUR, N_LAST, N_AGE, N_INV, N_PLY = 14, 8, 6, 7, 32
+N_CUR, N_LAST, N_AGE, N_INV, N_PLY = 14, 9, 6, 7, 32
+LAST_UNKNOWN_ENEMY = 8                 # capture mark whose capturer type is unknown
 UNSEEN, EMPTY = 0, 1
 OWN0, ENEMY0 = 2, 8                    # cur code of own pawn / enemy pawn
 INV_NAMES = ('P', 'N', 'B_light', 'B_dark', 'R', 'Q', 'K')
@@ -80,6 +92,23 @@ def inv_slot(piece_type: int, canonical_sq: int) -> int:
     return (0, 1, None, 4, 5, 6)[piece_type - 1]
 
 
+def _can_capture(piece_type: int, frm: int, to: int) -> bool:
+    """Could an enemy piece of this type move frm -> to (canonical squares), ignoring
+    blockers? Enemy pawns move toward canonical rank 0."""
+    df, dr = to % 8 - frm % 8, to // 8 - frm // 8
+    if piece_type == 1:
+        return abs(df) == 1 and dr == -1
+    if piece_type == 2:
+        return {abs(df), abs(dr)} == {1, 2}
+    if piece_type == 3:
+        return abs(df) == abs(dr) > 0
+    if piece_type == 4:
+        return (df == 0) != (dr == 0)
+    if piece_type == 5:
+        return (abs(df) == abs(dr) > 0) or ((df == 0) != (dr == 0))
+    return max(abs(df), abs(dr)) == 1
+
+
 def _square_index(name: str) -> int:
     f, r = ord(name[0]) - 97, ord(name[1]) - 49
     if not (0 <= f < 8 and 0 <= r < 8):
@@ -121,8 +150,13 @@ class ViewTracker:
     viewer plays, after the observation it was played from and before the next.
     """
 
-    def __init__(self, viewer_is_white: bool):
+    def __init__(self, viewer_is_white: bool, capture_marks: bool = False):
         self.white = bool(viewer_is_white)
+        self.capture_marks = bool(capture_marks)
+        self.marks: list[tuple[int, int | None]] = []      # this frame's capture marks: (canonical sq, type or None)
+        self._expected_own: set[int] | None = None          # own squares expected at the next observation
+        self._enemy_prev: dict[int, int] = {}                # visible enemy pieces at the previous observation
+        self._double_push: int | None = None                 # square of an own pawn that just moved two ranks
         self.t = -1
         self.cur = np.zeros(64, dtype=np.uint8)
         self.last = np.zeros(64, dtype=np.uint8)
@@ -134,13 +168,49 @@ class ViewTracker:
 
     def observe(self, obs64: str) -> None:
         cur = canonical_cur(obs64, self.white)
+        if (self.capture_marks and self.obs is not None and not self._moved_since_observe
+                and self._viewer_moved_last()):
+            # without own_move() the moved piece would look captured
+            raise ValueError('observe() after the viewer\'s own turn without own_move()')
         self.t += 1
         self.cur = cur
         self.obs = obs64
         vis = cur != UNSEEN
         self.last[vis] = CUR_TO_LAST[cur[vis]]
         self.last_seen[vis] = self.t
+        self.marks = []
+        own = (cur >= OWN0) & (cur < ENEMY0)
+        if self.capture_marks and self._expected_own is not None:
+            self._mark_captures(cur, own)
+        self._expected_own = set(np.flatnonzero(own).tolist())
+        self._enemy_prev = {int(s): int(cur[s]) - ENEMY0 + 1 for s in np.flatnonzero(cur >= ENEMY0)}
         self._moved_since_observe = False
+
+    def _viewer_moved_last(self) -> bool:
+        """True if the ply between the previous observation and this one was the viewer's."""
+        return (self.t % 2 == 0) == self.white      # frame t is followed by White's move iff t is even
+
+    def _mark_captures(self, cur: np.ndarray, own: np.ndarray) -> None:
+        lost = [s for s in sorted(self._expected_own) if not own[s]]
+        if not lost:
+            return
+        # enemy pieces seen leaving: visible last frame, square visible and empty now
+        left = [(s, typ) for s, typ in self._enemy_prev.items() if cur[s] == EMPTY]
+        for sq in lost:
+            csq = sq
+            if (len(left) == 1 and left[0][1] == 1 and sq == self._double_push
+                    and left[0][0] // 8 == sq // 8 and abs(left[0][0] % 8 - sq % 8) == 1):
+                csq = sq - 8                          # en passant: the enemy pawn lands behind ours
+            if cur[csq] != UNSEEN:
+                continue                              # capturer visible: cur already shows it
+            typ = None
+            if len(left) == 1 and _can_capture(left[0][1], left[0][0], csq):
+                typ = left[0][1]
+                if typ == 1 and csq // 8 == 0:
+                    typ = None                        # pawn captured onto our back rank and promoted
+            self.last[csq] = LAST_UNKNOWN_ENEMY if typ is None else typ + 1
+            self.last_seen[csq] = self.t - 1          # age 1: the capture happened on the last ply
+            self.marks.append((csq, typ))
 
     def own_move(self, uci: str) -> None:
         if self.obs is None:
@@ -153,6 +223,14 @@ class ViewTracker:
         mover = int(self.cur[frm])
         if not OWN0 <= mover < ENEMY0:
             raise ValueError(f'own_move {uci}: no own piece on the from-square')
+        if self._expected_own is not None:
+            self._expected_own.discard(frm)
+            self._expected_own.add(to)
+            if mover == OWN0 + 5 and abs(to - frm) == 2:              # castling also moves the rook
+                rook_from, rook_to = (frm + 3, frm + 1) if to > frm else (frm - 4, frm - 1)
+                self._expected_own.discard(rook_from)
+                self._expected_own.add(rook_to)
+        self._double_push = to if mover == OWN0 and to - frm == 16 else None
         target = int(self.cur[to])
         captured = None
         if target >= ENEMY0:

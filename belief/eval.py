@@ -118,8 +118,9 @@ def model_scores(model, data: dict[str, np.ndarray], device, batch_size: int = 4
 # --- baselines -----------------------------------------------------------------------------
 
 def last_seen_guess(last: np.ndarray) -> np.ndarray:
-    """last code -> class guess: never seen / no enemy -> empty, else the enemy type."""
-    return np.where(last >= 2, last.astype(np.int64) - 1, 0)
+    """last code -> class guess: never seen / no enemy / capture mark of unknown type -> empty,
+    else the enemy type last seen there (including typed capture marks)."""
+    return np.where((last >= 2) & (last <= 7), last.astype(np.int64) - 1, 0)
 
 
 class LastSeenBaseline:
