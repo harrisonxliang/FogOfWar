@@ -21,7 +21,7 @@ import numpy as np
 
 from belief.dataset import load_shards
 from belief.features import UNSEEN, board_from_canonical, view_from_arrays
-from belief.sampler import DiffusionBelief
+from belief.sampler import MASK, VIS, DiffusionBelief, _log_softmax
 
 PIECES = ['P', 'N', 'B', 'R', 'Q', 'K']
 NAMES = ['pawn', 'knight', 'bishop', 'rook', 'queen', 'king']
@@ -219,6 +219,15 @@ def plot_position(belief: DiffusionBelief, view, true_board: str, path: Path, ti
     plt.close(fig)
 
 
+def _nll(belief, x, tgt):
+    """Mean one-step bits per hidden square, per position."""
+    lp = _log_softmax(belief._forward(x).astype(np.float64))
+    hid = tgt >= 0
+    t = np.maximum(tgt, 0).astype(np.int64)
+    nll = -np.take_along_axis(lp, t[..., None], -1)[..., 0] / np.log(2)
+    return (nll * hid).sum(1) / hid.sum(1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--onnx', default='belief/B.onnx')
@@ -228,12 +237,26 @@ def main():
     ap.add_argument('--n', type=int, default=1)
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--out', type=Path, default=Path('belief/results/heatmaps'))
+    ap.add_argument('--worst', action='store_true',
+                    help='instead of random draws: the n positions (out of a random pool of 20k in the ply range) '
+                         'where the model gives the truth the lowest one-step probability per hidden square')
     args = ap.parse_args()
     lo, hi = (int(x) for x in args.ply.split('-'))
     d = load_shards(args.shards, args.split)
-    pool = np.flatnonzero((d['t'] >= lo) & (d['t'] <= hi) & ~d['promo'].astype(bool))
-    idx = np.random.default_rng(args.seed).choice(pool, args.n, replace=False)
+    pool = np.flatnonzero((d['t'] >= lo) & (d['t'] <= hi) & ~d['promo'].astype(bool) & ((d['cur'] == UNSEEN).sum(1) >= 8))
+    rng = np.random.default_rng(args.seed)
     belief = DiffusionBelief(args.onnx)
+    if args.worst:
+        pool = rng.choice(pool, min(20_000, len(pool)), replace=False)
+        x = {k: d[k][pool].astype(np.int64) for k in ('cur', 'last', 'age', 'inv', 'ply', 'to_move')}
+        x['xt'] = np.where(x['cur'] == UNSEEN, MASK, VIS)
+        nll = np.concatenate([_nll(belief, {k: v[s:s + 2048] for k, v in x.items()}, d['tgt'][pool[s:s + 2048]])
+                              for s in range(0, len(pool), 2048)])
+        idx = pool[np.argsort(-nll)[:args.n]]
+        kind = f'worst {args.n} of {len(pool):,} random positions by one-step bits per hidden square, seed {args.seed}'
+    else:
+        idx = rng.choice(pool, args.n, replace=False)
+        kind = f'random draw, seed {args.seed}'
     args.out.mkdir(parents=True, exist_ok=True)
     for i in idx:
         v = view_from_arrays(d['cur'][i], d['last'][i], d['age'][i], d['inv'][i], d['ply'][i], d['to_move'][i],
@@ -242,7 +265,7 @@ def main():
         assert (v.cur == UNSEEN).sum() == sum(ch == '?' for ch in v.obs)
         path = args.out / f'{args.split}_ply{int(d["t"][i])}_ex{int(i)}.png'
         plot_position(belief, v, true, path, f'Held-out test position, ply {int(d["t"][i])} '
-                      f'from {"White" if v.viewer_is_white else "Black"}\'s view (random draw, seed {args.seed})')
+                      f'from {"White" if v.viewer_is_white else "Black"}\'s view ({kind})')
         print(path)
 
 
