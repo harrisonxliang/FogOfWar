@@ -7,3 +7,6 @@ example-match.json
 
 # Local match replays (test artifacts)
 local_games/
+
+# Arena build output
+dist/

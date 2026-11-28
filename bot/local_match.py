@@ -49,11 +49,17 @@ class MatchBotFailure(Exception):
 class LocalBot:
     """One subprocess bot: blocking writes, a reader thread, a line queue."""
 
-    def __init__(self, argv, side, base, increment):
+    def __init__(self, argv, side, base, increment, arena_timing=False, stderr_path=None):
         self.side = side
+        # arena_timing: hold observations and deliver them after the clock
+        # starts, as the arena's paused sandbox does (referee.Bot._move), so
+        # observation processing is charged to the mover like it is there.
+        self.arena_timing = arena_timing
+        self.pending = []
+        self.stderr_file = open(stderr_path, 'a') if stderr_path else None
         self.proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            stderr=self.stderr_file or subprocess.DEVNULL, text=True, bufsize=1)
         self.lines: queue.Queue = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
         self._send('fow')
@@ -87,10 +93,16 @@ class LocalBot:
         return line
 
     def observe(self, obs):
-        self._send(obs)
+        if self.arena_timing:
+            self.pending.append(obs)
+        else:
+            self._send(obs)
 
     def move(self, remaining):
         started = time.monotonic()
+        for obs in self.pending:
+            self._send(obs)
+        self.pending.clear()
         self._send(f'{remaining:.3f}')
         while True:
             line = self._next_line(remaining + MOVE_GRACE)
@@ -109,10 +121,12 @@ class LocalBot:
             self.proc.kill()
         except OSError:
             pass
+        if self.stderr_file:
+            self.stderr_file.close()
 
 
 def run_local_match(white_argv, black_argv, base=60.0, increment=1.0,
-                    max_plies=600, match_id=None):
+                    max_plies=600, match_id=None, arena_timing=False, log_prefix=None):
     board = FowBoard()
     clocks = [float(base), float(base)]
     replay = {'id': match_id or str(uuid.uuid4()),
@@ -125,7 +139,9 @@ def run_local_match(white_argv, black_argv, base=60.0, increment=1.0,
     try:
         for side, argv in ((chess.WHITE, white_argv), (chess.BLACK, black_argv)):
             try:
-                bots.append(LocalBot(argv, side, base, increment))
+                bots.append(LocalBot(argv, side, base, increment, arena_timing,
+                                     f'{log_prefix}-{"white" if side else "black"}.log'
+                                     if log_prefix else None))
             except (OSError, MatchBotFailure) as error:
                 replay.update(result='0-1' if side else '1-0',
                               reason=f'Bot startup failed: {error}')
@@ -173,6 +189,10 @@ def main():
     parser.add_argument('--increment', type=float, default=1.0)
     parser.add_argument('--max-plies', type=int, default=600)
     parser.add_argument('--out-dir', type=Path, default=Path('local_games'))
+    parser.add_argument('--arena-timing', action='store_true',
+                        help='deliver observations after the clock starts (arena behavior)')
+    parser.add_argument('--log-stderr', action='store_true',
+                        help="save each bot's stderr next to the replay")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -181,7 +201,10 @@ def main():
     for game in range(args.games):
         white, black = sides[game % 2], sides[(game + 1) % 2]
         replay = run_local_match(white, black, args.base_time, args.increment,
-                                 args.max_plies, match_id=f'local-{game:03d}')
+                                 args.max_plies, match_id=f'local-{game:03d}',
+                                 arena_timing=args.arena_timing,
+                                 log_prefix=str(args.out_dir / f'game_{game:03d}')
+                                 if args.log_stderr else None)
         path = args.out_dir / f'game_{game:03d}.json'
         path.write_text(json.dumps(replay, indent=2) + '\n')
         a_is_white = game % 2 == 0
