@@ -110,6 +110,24 @@ Means over 2,000 views; samples are 8 per view:
 - Per-square accuracy barely changes with T. Whole-board coherence does: multi-step sampling roughly halves the excess doubled pawns and the king-placement error.
 - This is the real cost of T = 2 against T = 4, and the one to watch in play.
 
+**Diversity and coverage** (`analysis/diversity.png`, `analysis/diversity.json`; from `belief/diversity.py`)
+
+Setup: 100 random test positions per game stage, 512 samples each, constrained sampler. "One square per step" is T = 64, i.e. sampling from the model's own joint.
+
+| | Opening | Middlegame | Endgame |
+|---|---|---|---|
+| Distinct boards among 512 samples: T = 2 / 4 / one per step | 225 / 171 / 103 | 348 / 310 / 267 | 337 / 316 / 287 |
+| True board among 8 samples: T = 2 / 4 / one per step | 42% / 43% / 47% | 14% / 16% / 19% | 11% / 7% / 16% |
+| True board among 512 samples: T = 2 / 4 / one per step | 80% / 83% / 87% | 51% / 55% / 56% | 54% / 57% / 60% |
+| Wrong squares in the closest of 8 samples: T = 2 / 4 / one per step | 2.2 / 2.1 / 1.9 | 3.6 / 3.7 / 3.2 | 3.5 / 3.5 / 3.1 |
+| Model's whole-board uncertainty, bits (effective boards, median) | 5.0 (~17) | 9.5 (~650) | 10.8 (~1,450) |
+| Bits the model gives the true board | 5.4 | 9.2 | 10.2 |
+| Bits the model gives sampled boards: T = 2 / 4 / one per step | 14.7 / 9.1 / 5.0 | 16.0 / 12.4 / 9.5 | 14.4 / 12.5 / 10.5 |
+
+- **Range:** the sampler keeps producing new boards, hundreds of distinct ones per 512 samples. The closest of only 8 samples is typically 2–4 squares from the truth.
+- **Calibration at board level:** the model's whole-board uncertainty matches how surprised it is by the true board.
+- **Fast samplers over-disperse:** T = 2 and T = 4 produce more distinct boards than the model's own joint, but they find the truth less often. By the model's own probabilities, T = 2 boards are 2^5–2^10 times less likely than the boards it believes in. That extra variety is mostly incoherence from filling many squares in one pass (compare the realism table).
+
 **By opponent team** (one-step bits per hidden square, held-out teams)
 
 | Opponent | Games | One-step bits | Accuracy |
