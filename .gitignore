@@ -10,3 +10,7 @@ local_games/
 
 # Arena build output
 dist/
+
+# Compiled tracker core (build with tracker/cpp/build.py or arena/build.sh)
+tracker/cpp/*.dll
+tracker/cpp/*.so

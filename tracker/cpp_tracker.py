@@ -1,0 +1,248 @@
+"""ctypes wrapper for the compiled tracker core (tracker/cpp/fowtrack.cpp).
+
+Same interface as tracker.ExactTracker (update / legal_moves / record_move /
+worlds / danger / danger_index / size / stats / exact / world_keys), so the
+bot and the test harnesses can swap implementations with one flag.
+
+S lives in C++. worlds() returns a lazy sequence: a python-chess FowBoard is
+built only for the indices the planner actually touches (~8 per turn).
+Recovery policy matches the Python tracker: if S empties, replay the history
+inside C++ with a beam (bounded time); if that fails, re-anchor on the stub's
+single last-seen world, retrying the full rebuild at most every 8 updates.
+
+`load()` returns None when the library is missing, so callers can fall back
+to the pure-Python ExactTracker.
+"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+import ctypes
+import os
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import chess
+
+from referee import FowBoard
+from uniform_random import ObservationTracker
+
+LIB_DIR = Path(__file__).resolve().parent / 'cpp'
+LIB_NAME = 'fowtrack.dll' if os.name == 'nt' else 'libfowtrack.so'
+_U64x11 = ctypes.c_ulonglong * 11
+_I64x3 = ctypes.c_longlong * 3
+_LIB = None
+
+
+def load():
+    """The compiled library, or None if it isn't built."""
+    global _LIB
+    if _LIB is not None:
+        return _LIB
+    path = LIB_DIR / LIB_NAME
+    if not path.exists():
+        return None
+    lib = ctypes.CDLL(str(path))
+    vp, ll, dbl, ci = ctypes.c_void_p, ctypes.c_longlong, ctypes.c_double, ctypes.c_int
+    lib.ft_new.restype = vp
+    lib.ft_new.argtypes = [ci, ctypes.c_ulonglong]
+    lib.ft_free.argtypes = [vp]
+    lib.ft_set_cap.argtypes = [vp, ll]
+    lib.ft_update.restype = ll
+    lib.ft_update.argtypes = [vp, ctypes.c_char_p, dbl]
+    lib.ft_record_move.restype = ll
+    lib.ft_record_move.argtypes = [vp, ci, ci, ci]
+    lib.ft_size.restype = ll
+    lib.ft_size.argtypes = [vp]
+    lib.ft_world.argtypes = [vp, ll, ctypes.POINTER(ctypes.c_ulonglong)]
+    lib.ft_dump.restype = ll
+    lib.ft_dump.argtypes = [vp, ctypes.POINTER(ctypes.c_ulonglong), ll]
+    lib.ft_danger_index.restype = ll
+    lib.ft_danger_index.argtypes = [vp]
+    lib.ft_rebuild.restype = ll
+    lib.ft_rebuild.argtypes = [vp, dbl, ll]
+    lib.ft_set_single.argtypes = [vp, ctypes.POINTER(ctypes.c_ulonglong)]
+    lib.ft_stats.argtypes = [vp, ctypes.POINTER(ctypes.c_longlong)]
+    _LIB = lib
+    return lib
+
+
+NO_EP = (1 << 64) - 1
+
+
+def board_from_fields(f) -> FowBoard:
+    board = FowBoard(None)
+    board.pawns, board.knights, board.bishops, board.rooks, board.queens, board.kings = \
+        (int(x) for x in f[:6])
+    board.occupied_co[chess.WHITE] = int(f[6])
+    board.occupied_co[chess.BLACK] = int(f[7])
+    board.occupied = int(f[6]) | int(f[7])
+    board.promoted = 0
+    board.castling_rights = int(f[8])
+    board.ep_square = None if int(f[9]) == NO_EP else int(f[9])
+    board.turn = bool(f[10])
+    return board
+
+
+def fields_from_board(board) -> _U64x11:
+    return _U64x11(board.pawns, board.knights, board.bishops, board.rooks, board.queens,
+                   board.kings, board.occupied_co[chess.WHITE], board.occupied_co[chess.BLACK],
+                   board.castling_rights,
+                   NO_EP if board.ep_square is None else board.ep_square, int(board.turn))
+
+
+def key_from_fields(f):
+    """Same tuple as tracker.world_key(board)."""
+    return (int(f[0]), int(f[1]), int(f[2]), int(f[3]), int(f[4]), int(f[5]), int(f[6]),
+            int(f[8]), None if int(f[9]) == NO_EP else int(f[9]), bool(f[10]))
+
+
+class LazyWorlds(Sequence):
+    """Read-only view of S; boards are materialized on first access."""
+
+    def __init__(self, tracker, first=None):
+        self._t = tracker
+        self._n = tracker.size()
+        self._first = first  # index swapped into position 0 (danger world)
+        self._cache = {}
+
+    def __len__(self):
+        return self._n
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[j] for j in range(*i.indices(self._n))]
+        if i < 0:
+            i += self._n
+        if not 0 <= i < self._n:
+            raise IndexError(i)
+        real = i
+        if self._first:
+            if i == 0:
+                real = self._first
+            elif i == self._first:
+                real = 0
+        if real not in self._cache:
+            self._cache[real] = board_from_fields(self._t._fields(real))
+        return self._cache[real]
+
+
+class CppTracker:
+    def __init__(self, side: bool, cap: int = 5_000, seed: int = 0,
+                 time_budget: float | None = None, rebuild_beam: int = 20_000):
+        self.lib = load()
+        if self.lib is None:
+            raise RuntimeError(f'{LIB_NAME} not built (python tracker/cpp/build.py)')
+        self.side = side
+        self.cap = cap
+        self.time_budget = time_budget
+        self.rebuild_beam = rebuild_beam
+        self.handle = self.lib.ft_new(1 if side else 0, seed)
+        self.lib.ft_set_cap(self.handle, cap or 0)
+        self.obs = ObservationTracker(side)
+        self.current = None
+        self.history_obs = []
+        self.stats = {'updates': 0, 'capped': 0, 'truncated': 0, 'emptied': 0,
+                      'rebuilt': 0, 'fallback': 0, 'sizes': [], 'times': []}
+        self._turn_now = chess.WHITE
+        self._expect_expand = False
+        self._danger = None
+        self._last_failed_rebuild = None
+
+    def __del__(self):
+        try:
+            self.lib.ft_free(self.handle)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ protocol
+    def update(self, obs: str) -> None:
+        started = time.perf_counter()
+        self.obs.observe(obs)
+        self.history_obs.append(obs)
+        if self._expect_expand:
+            self._turn_now = self.side
+        budget = self.time_budget if self.time_budget is not None else 0.0
+        n = self.lib.ft_update(self.handle, obs.encode('ascii'), budget)
+        self._expect_expand = True
+        self.current = obs
+        if n <= 0:
+            self.stats['emptied'] += 1
+            self._recover()
+        self._sync_stats()
+        self._danger = None
+        self.stats['updates'] += 1
+        self.stats['sizes'].append(self.size())
+        self.stats['times'].append(time.perf_counter() - started)
+
+    def legal_moves(self):
+        return self.obs.legal_moves()
+
+    def record_move(self, move) -> None:
+        self.obs.record_move(move)
+        promo = move.promotion - 1 if move.promotion else -1
+        self.lib.ft_record_move(self.handle, move.from_square, move.to_square, promo)
+        self._expect_expand = False
+        self._turn_now = not self.side
+        self._danger = None
+
+    def worlds(self):
+        return LazyWorlds(self, first=self.danger_index())
+
+    def danger_index(self):
+        if self._danger is None:
+            index = self.lib.ft_danger_index(self.handle)
+            self._danger = (index if index >= 0 else None,)
+        return self._danger[0]
+
+    def danger(self) -> bool:
+        return self.danger_index() is not None
+
+    def size(self) -> int:
+        return self.lib.ft_size(self.handle)
+
+    @property
+    def exact(self) -> bool:
+        s = self.stats
+        return not (s['capped'] or s['truncated'] or s['rebuilt'] or s['fallback'])
+
+    def world_keys(self):
+        n = self.size()
+        buf = (ctypes.c_ulonglong * (11 * n))()
+        self.lib.ft_dump(self.handle, buf, n)
+        flat = list(buf)
+        return {key_from_fields(flat[11 * i:11 * i + 11]) for i in range(n)}
+
+    # ------------------------------------------------------------ internals
+    def _fields(self, i):
+        out = _U64x11()
+        self.lib.ft_world(self.handle, i, out)
+        return out
+
+    def _sync_stats(self):
+        raw = _I64x3()
+        self.lib.ft_stats(self.handle, raw)
+        self.stats['capped'], self.stats['truncated'] = raw[0], raw[1]
+        self.stats['candidates'] = raw[2]
+
+    def _recover(self):
+        recent_failure = self._last_failed_rebuild is not None and \
+            self.stats['updates'] - self._last_failed_rebuild < 8
+        if not recent_failure:
+            self.stats['rebuilt'] += 1
+            budget = 2.0 * (self.time_budget or 1.0)
+            if self.lib.ft_rebuild(self.handle, budget, self.rebuild_beam) > 0:
+                self._last_failed_rebuild = None
+                return
+            self._last_failed_rebuild = self.stats['updates']
+        self.stats['fallback'] += 1
+        from bot.stub_tracker import StubTracker
+        stub = StubTracker(self.side)
+        for obs in self.history_obs:
+            stub.update(obs)
+        board = stub.worlds()[0]
+        board.turn = self._turn_now
+        board.ep_square = None
+        self.lib.ft_set_single(self.handle, fields_from_board(board))

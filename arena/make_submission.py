@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,15 +25,21 @@ PACKAGES = ['bot', 'boardeval', 'boardgen', 'tracker']
 SKIP_PREFIXES = ('test_', 'check_')  # tests/harnesses don't ship
 
 
+SCRIPTS = ('run.sh', 'build.sh')
+
+
 def stage(dest: Path) -> list[Path]:
-    if dest.exists():
-        shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    shutil.copy(ROOT / 'arena' / 'run.sh', dest / 'run.sh')
+    for script in SCRIPTS:
+        shutil.copy(ROOT / 'arena' / script, dest / script)
+    # Compiled tracker: ship the SOURCE only; build.sh compiles it on the arena
+    # (a Windows .dll would be useless on Linux).
+    (dest / 'tracker' / 'cpp').mkdir(parents=True)
+    shutil.copy(ROOT / 'tracker' / 'cpp' / 'fowtrack.cpp', dest / 'tracker' / 'cpp' / 'fowtrack.cpp')
     for name in TOP_FILES:
         shutil.copy(ROOT / name, dest / name)
     for package in PACKAGES:
-        (dest / package).mkdir()
+        (dest / package).mkdir(exist_ok=True)
         for src in sorted((ROOT / package).glob('*.py')):
             if src.name.startswith(SKIP_PREFIXES):
                 continue
@@ -40,9 +47,10 @@ def stage(dest: Path) -> list[Path]:
         init = dest / package / '__init__.py'
         if not init.exists():
             init.write_text('')
-    # Unix line endings for the shell script (the arena runs it with bash).
-    run = dest / 'run.sh'
-    run.write_bytes(run.read_bytes().replace(b'\r\n', b'\n'))
+    # Unix line endings for the shell scripts (the arena runs them with bash).
+    for script in SCRIPTS:
+        path = dest / script
+        path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
     return sorted(p for p in dest.rglob('*') if p.is_file())
 
 
@@ -64,17 +72,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=ROOT / 'dist' / 'fow_submission.zip')
     args = parser.parse_args()
-    staging = args.out.parent / 'staging'
-    files = stage(staging)
-    handshake(staging)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(args.out, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for path in files:
-            info = zipfile.ZipInfo.from_file(path, path.relative_to(staging).as_posix())
-            if path.name == 'run.sh':
-                info.external_attr = 0o755 << 16
-            with open(path, 'rb') as fh:
-                zf.writestr(info, fh.read(), zipfile.ZIP_DEFLATED)
+    # Stage outside the repo: OneDrive can lock files in a synced staging dir.
+    with tempfile.TemporaryDirectory(prefix='fow_stage_') as tmp:
+        staging = Path(tmp) / 'submission'
+        files = stage(staging)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(args.out, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for path in files:
+                info = zipfile.ZipInfo.from_file(path, path.relative_to(staging).as_posix())
+                if path.name in SCRIPTS:
+                    info.external_attr = 0o755 << 16
+                with open(path, 'rb') as fh:
+                    zf.writestr(info, fh.read(), zipfile.ZIP_DEFLATED)
+        handshake(staging)  # after zipping, so its __pycache__ isn't shipped
     size = args.out.stat().st_size
     print(f'{args.out} — {len(files)} files, {size / 1024:.0f} KiB; handshake ok')
 

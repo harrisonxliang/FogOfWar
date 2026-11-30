@@ -34,25 +34,33 @@ from referee import FowBoard, fow_moves, observation
 from tracker.tracker import ExactTracker, world_key
 
 
-def check_game(replay, side, cap, time_budget=None, debug=False, soundness=False):
+def make_tracker(impl, side, cap, time_budget=None, debug=False):
+    if impl == 'cpp':
+        from tracker.cpp_tracker import CppTracker
+        return CppTracker(side, cap=cap, time_budget=time_budget)
+    return ExactTracker(side, cap=cap, time_budget=time_budget, debug=debug)
+
+
+def check_game(replay, side, cap, time_budget=None, debug=False, soundness=False, impl='py'):
     frames = replay['frames']
     name = 'white' if side else 'black'
-    tracker = ExactTracker(side, cap=cap, time_budget=time_budget, debug=debug)
+    tracker = make_tracker(impl, side, cap, time_budget, debug)
     true = FowBoard()
     rows, problems = [], []
     for i in range(len(frames) - 1):  # the referee never sends the final frame's obs
         obs = frames[i][name]
         tracker.update(obs)
-        keys = {world_key(w) for w in tracker.worlds_}
+        keys = tracker.world_keys()
         truth_in = world_key(true) in keys
         approximate = not tracker.exact
         if not truth_in and not approximate:
             problems.append(f'ply {i}: truth missing from exact S (size {len(keys)})')
         if soundness and tracker.stats['fallback'] == 0:
             # Every world must reproduce the observation under the REFEREE's rule.
-            sample = tracker.worlds_ if len(tracker.worlds_) <= 30 else \
-                random.Random(i).sample(tracker.worlds_, 30)
-            for w in sample:
+            worlds = tracker.worlds()
+            idx = range(len(worlds)) if len(worlds) <= 30 else \
+                random.Random(i).sample(range(len(worlds)), 30)
+            for w in (worlds[j] for j in idx):
                 if observation(w, side) != obs:
                     problems.append(f'ply {i}: unsound world {w.fen()}')
                     break
@@ -89,6 +97,8 @@ def main():
                         help='assert bitboard predictions equal the pushed boards')
     parser.add_argument('--soundness', action='store_true',
                         help='re-check sampled worlds with referee.observation')
+    parser.add_argument('--impl', choices=('py', 'cpp'), default='py',
+                        help='tracker implementation: pure Python or the compiled core')
     parser.add_argument('--out', type=Path, default=None, help='write JSON results here')
     args = parser.parse_args()
 
@@ -102,7 +112,7 @@ def main():
             continue
         for side in (chess.WHITE, chess.BLACK):
             rows, problems, stats = check_game(replay, side, args.cap, args.time_budget,
-                                               args.debug, args.soundness)
+                                               args.debug, args.soundness, args.impl)
             for r in rows:
                 r['game'] = path.name
                 r['side'] = 'w' if side else 'b'

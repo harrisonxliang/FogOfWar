@@ -46,15 +46,33 @@ def tracker_budget(remaining: float) -> float:
     return max(0.2, min(1.5, remaining / 60.0))
 
 
+def make_tracker(kind, side, cap, seed, time_budget):
+    """'exact' prefers the compiled core and falls back to pure Python if the
+    library isn't built (e.g. the arena build step failed)."""
+    if kind in ('exact', 'cpp'):
+        from tracker.cpp_tracker import CppTracker, load
+        if load() is not None:
+            print('[bot] tracker: compiled', file=sys.stderr, flush=True)
+            return CppTracker(side, cap=cap or 100_000, seed=seed, time_budget=time_budget)
+        if kind == 'cpp':
+            raise RuntimeError('compiled tracker requested but not built')
+    if kind in ('exact', 'py'):
+        from tracker.tracker import ExactTracker
+        print('[bot] tracker: python', file=sys.stderr, flush=True)
+        return ExactTracker(side, cap=cap or 5_000, seed=seed, time_budget=time_budget)
+    return StubTracker(side)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--method', default='A', help='A|N|C (B/D pending own_worlds)')
     parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--tracker', default='exact', choices=('exact', 'stub'),
-                        help='exact = tracker/ world enumeration (P2); stub = one last-seen world')
-    parser.add_argument('--cap', type=int, default=5_000,
-                        help='exact tracker: max |S| (bounds the un-budgeted filter '
-                             'and board-building steps; see tracker/PROGRESS.md)')
+    parser.add_argument('--tracker', default='exact', choices=('exact', 'cpp', 'py', 'stub'),
+                        help='exact = compiled tracker if built, else Python (P2); '
+                             'cpp / py force one; stub = one last-seen world')
+    parser.add_argument('--cap', type=int, default=None,
+                        help='exact tracker: max |S| (default 100k compiled, 5k Python; '
+                             'see tracker/PROGRESS.md)')
     args = parser.parse_args()
 
     if sys.stdin.readline().strip().lower() != 'fow':
@@ -67,12 +85,7 @@ def main():
 
     cfg = for_method(args.method)
     base = float(header[1])
-    if args.tracker == 'exact':
-        from tracker.tracker import ExactTracker
-        tracker = ExactTracker(side, cap=args.cap, seed=args.seed,
-                               time_budget=tracker_budget(base))
-    else:
-        tracker = StubTracker(side)
+    tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
     rng = np.random.default_rng(args.seed)
     print('ready', flush=True)
 

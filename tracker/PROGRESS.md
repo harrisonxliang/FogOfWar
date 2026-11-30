@@ -7,6 +7,62 @@ box is 2 cores, so treat timings as optimistic-to-similar.
 
 ---
 
+## Update (Nov 28, evening): compiled C++ core
+
+- Installed MinGW-w64 GCC 16.2 via winget (`BrechtSanders.WinLibs.POSIX.UCRT`).
+  The arena has g++ 12, so the code is C++17 only; compiles clean with
+  `-Wall -Wextra -pedantic`.
+- `tracker/cpp/fowtrack.cpp`: the same algorithm as `tracker.py`, step for
+  step (filter / expand, capture inference, vacated/appeared move masks,
+  cap, time budget, rebuild), with python-chess `push()` semantics copied from
+  the installed source (castling-rights cleaning, the e1g1→e1h1 castling
+  conversion, ep square on every double push, ep capture detection).
+  S lives in C++; Python reads worlds by index (`LazyWorlds`), so only the
+  ~8 boards the planner touches become python-chess objects.
+- `tracker/cpp_tracker.py`: ctypes wrapper, same interface as `ExactTracker`.
+  `tracker/cpp/build.py` builds `fowtrack.dll` locally (static, no MinGW DLL
+  dependencies); `arena/build.sh` builds `libfowtrack.so` on the arena.
+- `bot/entry.py --tracker exact` now prefers the compiled core and falls back
+  to Python if the library isn't there (so a failed arena build can't break
+  the bot). Default cap: 100k compiled, 5k Python.
+
+**Verification**
+- `tracker/test_cpp_tracker.py`: C++ world sets **identical** to Python's on
+  1,373 updates (30 games, both sides, S up to 10k); C++-only truth-in-S +
+  soundness vs `referee.observation` on 1,754 updates with S up to 200k.
+- Extracted the submission ZIP and ran its `build.sh`: compiles.
+
+**Speed** (same updates, wrapper overhead included): Python p50 1.1 ms /
+p99 1,352 ms → C++ 0.07 ms / 27.5 ms; **43× on total time**. Less than the
+~100× estimate — the C++ still copies 80-byte boards and hashes every
+candidate; magic bitboards / incremental hashing could buy more if needed.
+
+**Bot settings, 42 games** (cap 100k, 1.5 s budget per update):
+
+| | Python cap 5k | C++ cap 100k |
+|---|---|---|
+| truth in S vs greedy / mixed / uniform | 89 / 79 / 71 % | **100 / 93 / 95 %** |
+| rebuilds / stub fallbacks | 35 / 31 | **0 / 0** |
+| update ms p99 / max | 3,331 / 19,706 | **505 / 1,738** |
+| wall time for the run | 471 s | 97 s |
+
+**Games, 180+2, `--arena-timing`, method A + compiled tracker:** 6–0 vs
+`baseline.py`, 6–0 vs `uniform_random.py`, no timeouts / illegal moves /
+crashes, compiled core loaded in every game. Lowest clock 112 s (Python
+tracker run: 97 s). Tracker time per turn max 1.75 s; S hit the 100k cap in
+some games. Planner rounds: **never 0** (7 moves with 1, 218 with 2) vs 24
+zero-round moves with the Python tracker — the tracker now leaves the planner
+its time. Caveat: `uniform_random.py --seed 13` replays the same two games
+(54 / 17 plies), so that half adds little diversity; vary seeds next time.
+Running total toward the 50-game gate: 24 clean games (12 Python-tracker,
+12 compiled).
+
+What didn't work along the way: a stopped background test left orphaned
+python processes holding the DLL open (rebuild failed with "Permission
+denied" until they were killed); OneDrive locked `__pycache__` in the
+in-repo staging dir, so `make_submission.py` now stages in a temp dir;
+shell heredocs mangled `\r\n` escapes in scripted edits (use the editor).
+
 ## Status (Nov 28)
 
 | Piece | State |
@@ -19,7 +75,7 @@ box is 2 cores, so treat timings as optimistic-to-similar.
 | Cap / time budget / rebuild / stub fallback | Working but **lossy** (see "What didn't work"). |
 | Opponent views per world (`opp_view_after`) for methods N/C | Not started (next). |
 | Full-S danger flags for the δ veto | Only "our king attacked now" exists; per-candidate-move flags not started. |
-| Compiled (Rust/C++) port | Not started — **no compiler installed** on this machine (the arena has g++ 12 and rustc 1.85). |
+| Compiled C++ core `cpp/fowtrack.cpp` + `cpp_tracker.py` | **Working, default.** Identical to Python on every compared update; 43× faster; see the update above. |
 | `run.sh` / arena build | **Working.** `arena/run.sh` + `arena/make_submission.py` → `dist/fow_submission.zip` (28 files, 63 KiB), handshake-checked; the staged copy won a local game. Not uploaded yet. |
 
 Bot ladder agreed with the team (after office hours): **1 = enumeration

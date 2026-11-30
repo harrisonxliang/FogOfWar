@@ -1,0 +1,565 @@
+// fowtrack — compiled core of the exact FoW world tracker (P2).
+//
+// Mirrors tracker/tracker.py (ExactTracker) step for step; the Python file is
+// the readable specification and test_cpp_tracker.py checks the two produce
+// IDENTICAL world sets on replays. Rules follow referee.py / python-chess 1.11
+// exactly (FowBoard: pseudo-legal moves, castling without attack tests,
+// python-chess push() semantics for castling rights and en passant).
+//
+// S never leaves C++: Python reads individual worlds by index (the planner
+// only samples ~8 per turn), so we never pay python-chess object costs for
+// the whole set.
+//
+// C ABI for ctypes (no pybind11/pyo3: the arena builds offline with g++ 12).
+// C++17 only.
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+using u64 = uint64_t;
+
+namespace {
+
+enum { PAWN = 0, KNIGHT, BISHOP, ROOK, QUEEN, KING };  // = python piece_type - 1
+constexpr int WHITE = 1, BLACK = 0;                    // = python chess.WHITE/BLACK
+
+constexpr u64 RANK1 = 0xFFULL, RANK8 = 0xFFULL << 56;
+constexpr u64 bit(int s) { return 1ULL << s; }
+inline int lsb(u64 b) { return __builtin_ctzll(b); }
+inline int popcnt(u64 b) { return __builtin_popcountll(b); }
+inline int rank_of(int s) { return s >> 3; }
+inline int file_of(int s) { return s & 7; }
+inline int sq(int f, int r) { return r * 8 + f; }
+
+u64 KNIGHT_ATT[64], KING_ATT[64], PAWN_ATT[2][64];
+u64 RANK_MASK[8];
+
+struct Tables {
+    Tables() {
+        for (int r = 0; r < 8; r++) RANK_MASK[r] = 0xFFULL << (8 * r);
+        for (int s = 0; s < 64; s++) {
+            int f = file_of(s), r = rank_of(s);
+            static const int kn[8][2] = {{1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2}};
+            static const int kg[8][2] = {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}};
+            for (auto& d : kn) { int nf=f+d[0], nr=r+d[1]; if (nf>=0&&nf<8&&nr>=0&&nr<8) KNIGHT_ATT[s] |= bit(sq(nf,nr)); }
+            for (auto& d : kg) { int nf=f+d[0], nr=r+d[1]; if (nf>=0&&nf<8&&nr>=0&&nr<8) KING_ATT[s] |= bit(sq(nf,nr)); }
+            // PAWN_ATT[color][s]: squares a pawn of `color` on s attacks
+            for (int df : {-1, 1}) {
+                int nf = f + df;
+                if (nf < 0 || nf > 7) continue;
+                if (r < 7) PAWN_ATT[WHITE][s] |= bit(sq(nf, r + 1));
+                if (r > 0) PAWN_ATT[BLACK][s] |= bit(sq(nf, r - 1));
+            }
+        }
+    }
+} tables_init;
+
+const int DIAG_DIRS[4][2] = {{1,1},{1,-1},{-1,1},{-1,-1}};
+const int ORTHO_DIRS[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+
+inline u64 rays(int s, u64 occ, const int dirs[4][2]) {
+    u64 out = 0;
+    int f0 = file_of(s), r0 = rank_of(s);
+    for (int d = 0; d < 4; d++) {
+        int f = f0 + dirs[d][0], r = r0 + dirs[d][1];
+        while (f >= 0 && f < 8 && r >= 0 && r < 8) {
+            u64 b = bit(sq(f, r));
+            out |= b;
+            if (occ & b) break;
+            f += dirs[d][0];
+            r += dirs[d][1];
+        }
+    }
+    return out;
+}
+inline u64 diag_att(int s, u64 occ) { return rays(s, occ, DIAG_DIRS); }
+inline u64 ortho_att(int s, u64 occ) { return rays(s, occ, ORTHO_DIRS); }
+
+// One world: full board. Field layout matches python-chess attributes.
+struct World {
+    u64 bb[6];        // by piece type, both colors
+    u64 occ[2];       // [BLACK], [WHITE]
+    u64 castling;     // python-chess castling_rights (rook-square mask)
+    int8_t ep;        // python-chess ep_square, -1 = None
+    uint8_t turn;     // 1 = white to move
+    uint8_t pad[6];
+    bool operator==(const World& o) const {
+        return std::memcmp(this, &o, sizeof(World)) == 0;
+    }
+};
+static_assert(sizeof(World) == 80, "World layout");
+
+struct WorldHash {
+    size_t operator()(const World& w) const {
+        u64 h = 0x9E3779B97F4A7C15ULL;
+        auto mix = [&](u64 x) {
+            x += 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+            x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ULL;
+            x ^= x >> 27; x *= 0x94D049BB133111EBULL;
+            x ^= x >> 31;
+            h ^= x;
+        };
+        for (int i = 0; i < 6; i++) mix(w.bb[i]);
+        mix(w.occ[0]); mix(w.occ[1]); mix(w.castling);
+        mix((u64)(uint8_t)w.ep | ((u64)w.turn << 8));
+        return (size_t)h;
+    }
+};
+
+inline int type_at(const World& w, int s) {
+    u64 b = bit(s);
+    if (!((w.occ[0] | w.occ[1]) & b)) return -1;
+    for (int t = 0; t < 6; t++) if (w.bb[t] & b) return t;
+    return -1;
+}
+
+inline void remove_at(World& w, int s) {
+    u64 m = ~bit(s);
+    for (int t = 0; t < 6; t++) w.bb[t] &= m;
+    w.occ[0] &= m; w.occ[1] &= m;
+}
+inline void set_at(World& w, int s, int t, int color) {
+    remove_at(w, s);
+    w.bb[t] |= bit(s);
+    w.occ[color] |= bit(s);
+}
+
+// python-chess clean_castling_rights() (standard chess, kings never promoted).
+inline u64 clean_castling(const World& w) {
+    u64 c = w.castling & w.bb[ROOK];
+    u64 wc = c & RANK1 & w.occ[WHITE] & (bit(0) | bit(7));
+    u64 bc = c & RANK8 & w.occ[BLACK] & (bit(56) | bit(63));
+    if (!(w.occ[WHITE] & w.bb[KING] & bit(4))) wc = 0;
+    if (!(w.occ[BLACK] & w.bb[KING] & bit(60))) bc = 0;
+    return wc | bc;
+}
+
+struct Move { int8_t from, to, promo; };  // promo: piece index or -1
+
+// FowBoard.generate_pseudo_legal_moves(from_mask, to_mask)
+void gen_moves(const World& w, u64 from_mask, u64 to_mask, std::vector<Move>& out) {
+    out.clear();
+    const int c = w.turn;
+    const u64 own = w.occ[c], opp = w.occ[!c], occ = own | opp;
+    auto add_targets = [&](int from, u64 targets) {
+        while (targets) { int to = lsb(targets); targets &= targets - 1; out.push_back({(int8_t)from, (int8_t)to, -1}); }
+    };
+    for (u64 b = w.bb[KNIGHT] & own & from_mask; b; b &= b - 1) { int s = lsb(b); add_targets(s, KNIGHT_ATT[s] & ~own & to_mask); }
+    for (u64 b = w.bb[BISHOP] & own & from_mask; b; b &= b - 1) { int s = lsb(b); add_targets(s, diag_att(s, occ) & ~own & to_mask); }
+    for (u64 b = w.bb[ROOK] & own & from_mask; b; b &= b - 1) { int s = lsb(b); add_targets(s, ortho_att(s, occ) & ~own & to_mask); }
+    for (u64 b = w.bb[QUEEN] & own & from_mask; b; b &= b - 1) { int s = lsb(b); add_targets(s, (diag_att(s, occ) | ortho_att(s, occ)) & ~own & to_mask); }
+    for (u64 b = w.bb[KING] & own & from_mask; b; b &= b - 1) { int s = lsb(b); add_targets(s, KING_ATT[s] & ~own & to_mask); }
+
+    // Castling (referee.FowBoard.generate_castling_moves): no attack tests.
+    {
+        int rank = c == WHITE ? 0 : 7;
+        int king = sq(4, rank);
+        if ((from_mask & bit(king)) && (w.bb[KING] & own & bit(king))) {
+            u64 rights = clean_castling(w);
+            struct Side { int rook_file, target_file; int empties[3]; int n; };
+            static const Side sides[2] = {{7, 6, {5, 6, 0}, 2}, {0, 2, {1, 2, 3}, 3}};
+            for (const Side& sd : sides) {
+                int rook = sq(sd.rook_file, rank), target = sq(sd.target_file, rank);
+                if (!((rights & bit(rook)) && (to_mask & bit(target)))) continue;
+                if (!(w.bb[ROOK] & own & bit(rook))) continue;
+                bool blocked = false;
+                for (int i = 0; i < sd.n; i++) if (occ & bit(sq(sd.empties[i], rank))) blocked = true;
+                if (blocked) continue;
+                out.push_back({(int8_t)king, (int8_t)target, -1});
+            }
+        }
+    }
+
+    // Pawns
+    const u64 pawns = w.bb[PAWN] & own & from_mask;
+    const int fwd = c == WHITE ? 8 : -8;
+    const int start_rank = c == WHITE ? 1 : 6, promo_rank = c == WHITE ? 7 : 0;
+    auto add_pawn = [&](int from, int to) {
+        if (rank_of(to) == promo_rank) {
+            for (int p : {QUEEN, ROOK, BISHOP, KNIGHT}) out.push_back({(int8_t)from, (int8_t)to, (int8_t)p});
+        } else {
+            out.push_back({(int8_t)from, (int8_t)to, -1});
+        }
+    };
+    for (u64 b = pawns; b; b &= b - 1) {
+        int s = lsb(b);
+        for (u64 t = PAWN_ATT[c][s] & opp & to_mask; t; t &= t - 1) add_pawn(s, lsb(t));
+        int one = s + fwd;
+        if (one >= 0 && one < 64 && !(occ & bit(one))) {
+            if (to_mask & bit(one)) add_pawn(s, one);
+            int two = one + fwd;
+            if (rank_of(s) == start_rank && !(occ & bit(two)) && (to_mask & bit(two)))
+                out.push_back({(int8_t)s, (int8_t)two, -1});
+        }
+    }
+    // En passant (python-chess generate_pseudo_legal_ep; `not ep_square` treats 0 as None)
+    if (w.ep > 0 && (to_mask & bit(w.ep)) && !(occ & bit(w.ep))) {
+        u64 capturers = pawns & PAWN_ATT[!c][w.ep] & RANK_MASK[c == WHITE ? 4 : 3];
+        for (; capturers; capturers &= capturers - 1) out.push_back({(int8_t)lsb(capturers), w.ep, -1});
+    }
+}
+
+// python-chess Board.push (with _to_chess960 castling conversion).
+void push(World& w, const Move& m) {
+    const int c = w.turn;
+    w.castling = clean_castling(w);  // copies have an empty stack -> rights are cleaned
+    int from = m.from, to = m.to;
+    // _to_chess960
+    if (from == 4 && (w.bb[KING] & bit(4))) {
+        if (to == 6 && !(w.bb[ROOK] & bit(6))) to = 7;
+        else if (to == 2 && !(w.bb[ROOK] & bit(2))) to = 0;
+    } else if (from == 60 && (w.bb[KING] & bit(60))) {
+        if (to == 62 && !(w.bb[ROOK] & bit(62))) to = 63;
+        else if (to == 58 && !(w.bb[ROOK] & bit(58))) to = 56;
+    }
+    const int old_ep = w.ep;
+    w.ep = -1;
+    int pt = type_at(w, from);
+    remove_at(w, from);
+    int captured = type_at(w, to);
+    w.castling &= ~bit(to) & ~bit(from);
+    if (pt == KING) {
+        w.castling &= c == WHITE ? ~RANK1 : ~RANK8;
+    } else if (captured == KING) {
+        if (c == WHITE && rank_of(to) == 7) w.castling &= ~RANK8;
+        else if (c == BLACK && rank_of(to) == 0) w.castling &= ~RANK1;
+    }
+    if (pt == PAWN) {
+        int diff = to - from;
+        if (diff == 16 && rank_of(from) == 1) w.ep = (int8_t)(from + 8);
+        else if (diff == -16 && rank_of(from) == 6) w.ep = (int8_t)(from - 8);
+        else if (to == old_ep && (diff == 7 || diff == 9 || diff == -7 || diff == -9) && captured < 0) {
+            remove_at(w, old_ep + (c == WHITE ? -8 : 8));
+        }
+    }
+    if (m.promo >= 0) pt = m.promo;
+    bool castling = pt == KING && (w.occ[c] & bit(to));
+    if (castling) {
+        bool a_side = file_of(to) < file_of(from);
+        int rank = c == WHITE ? 0 : 7;
+        remove_at(w, to);
+        if (a_side) { set_at(w, sq(2, rank), KING, c); set_at(w, sq(3, rank), ROOK, c); }
+        else        { set_at(w, sq(6, rank), KING, c); set_at(w, sq(5, rank), ROOK, c); }
+    } else {
+        set_at(w, to, pt, c);
+    }
+    w.turn = !w.turn;
+}
+
+// referee.observation's visible-square mask for `side` (fastvision.vision).
+u64 vision(const World& w, int side) {
+    const u64 ours = w.occ[side], theirs = w.occ[!side], occ = ours | theirs;
+    u64 v = ours;
+    for (u64 b = w.bb[KNIGHT] & ours; b; b &= b - 1) v |= KNIGHT_ATT[lsb(b)];
+    for (u64 b = w.bb[KING] & ours; b; b &= b - 1) v |= KING_ATT[lsb(b)];
+    for (u64 b = (w.bb[BISHOP] | w.bb[QUEEN]) & ours; b; b &= b - 1) v |= diag_att(lsb(b), occ);
+    for (u64 b = (w.bb[ROOK] | w.bb[QUEEN]) & ours; b; b &= b - 1) v |= ortho_att(lsb(b), occ);
+    const u64 pawns = w.bb[PAWN] & ours;
+    for (u64 b = pawns; b; b &= b - 1) {
+        int s = lsb(b);
+        v |= PAWN_ATT[side][s] & theirs;
+        int one = s + (side == WHITE ? 8 : -8);
+        if (one >= 0 && one < 64 && !(occ & bit(one))) {
+            v |= bit(one);
+            int two = one + (side == WHITE ? 8 : -8);
+            if (rank_of(s) == (side == WHITE ? 1 : 6) && !(occ & bit(two))) v |= bit(two);
+        }
+    }
+    // En passant only when it is our turn (referee drops ep_square otherwise).
+    if (w.turn == side && w.ep > 0 && !(occ & bit(w.ep))) {
+        if (pawns & PAWN_ATT[!side][w.ep] & RANK_MASK[side == WHITE ? 4 : 3])
+            v |= bit(w.ep) | bit(w.ep + (side == WHITE ? -8 : 8));
+    }
+    return v;
+}
+
+bool attacked_by(const World& w, int s, int by) {
+    const u64 att = w.occ[by], occ = w.occ[0] | w.occ[1];
+    if (KNIGHT_ATT[s] & w.bb[KNIGHT] & att) return true;
+    if (KING_ATT[s] & w.bb[KING] & att) return true;
+    if (PAWN_ATT[!by][s] & w.bb[PAWN] & att) return true;
+    if (diag_att(s, occ) & (w.bb[BISHOP] | w.bb[QUEEN]) & att) return true;
+    if (ortho_att(s, occ) & (w.bb[ROOK] | w.bb[QUEEN]) & att) return true;
+    return false;
+}
+
+struct Obs {
+    u64 visible = 0, empty = 0, ours = 0, their_any = 0, their_type[6] = {0, 0, 0, 0, 0, 0};
+    bool parse(const char* s, int side) {
+        for (int i = 0; i < 64; i++) {
+            char ch = s[i];
+            if (ch == '?') continue;
+            u64 b = bit(i);
+            visible |= b;
+            if (ch == '-') { empty |= b; continue; }
+            bool upper = ch >= 'A' && ch <= 'Z';
+            char lo = upper ? (char)(ch - 'A' + 'a') : ch;
+            int t;
+            switch (lo) {
+                case 'p': t = PAWN; break; case 'n': t = KNIGHT; break; case 'b': t = BISHOP; break;
+                case 'r': t = ROOK; break; case 'q': t = QUEEN; break; case 'k': t = KING; break;
+                default: return false;
+            }
+            if ((int)upper == side) ours |= b;
+            else { their_type[t] |= b; their_any |= b; }
+        }
+        return true;
+    }
+};
+
+using Clock = std::chrono::steady_clock;
+
+struct Tracker {
+    int side;
+    long long cap = 5000;
+    std::mt19937_64 rng;
+    std::vector<World> worlds;
+    bool expect_expand = false;
+    std::string prev_obs;
+    std::vector<std::string> history;  // "o<64 chars>" | "m<from>,<to>,<promo>"
+    long long stat_capped = 0, stat_truncated = 0, stat_candidates = 0;
+    std::vector<Move> moves;  // scratch
+
+    Tracker(int side_, u64 seed) : side(side_), rng(seed) { worlds.push_back(start_position()); }
+
+    static World start_position() {
+        World w{};
+        w.bb[PAWN] = 0x00FF00000000FF00ULL;
+        w.bb[KNIGHT] = bit(1) | bit(6) | bit(57) | bit(62);
+        w.bb[BISHOP] = bit(2) | bit(5) | bit(58) | bit(61);
+        w.bb[ROOK] = bit(0) | bit(7) | bit(56) | bit(63);
+        w.bb[QUEEN] = bit(3) | bit(59);
+        w.bb[KING] = bit(4) | bit(60);
+        w.occ[WHITE] = 0xFFFFULL;
+        w.occ[BLACK] = 0xFFFFULL << 48;
+        w.castling = bit(0) | bit(7) | bit(56) | bit(63);
+        w.ep = -1;
+        w.turn = WHITE;
+        return w;
+    }
+
+    bool content_ok(const Obs& m, const World& w) const {
+        const u64 theirs = w.occ[!side];
+        if (theirs & m.empty) return false;
+        if (w.occ[side] != m.ours) return false;
+        for (int t = 0; t < 6; t++)
+            if ((w.bb[t] & theirs & m.visible) != m.their_type[t]) return false;
+        return true;
+    }
+
+    void cap_in_place(std::vector<World>& v, long long limit) {
+        if (limit <= 0 || (long long)v.size() <= limit) return;
+        stat_capped++;
+        for (long long i = 0; i < limit; i++) {
+            std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
+            std::swap(v[i], v[d(rng)]);
+        }
+        v.resize(limit);
+    }
+
+    std::vector<World> filter(const std::vector<World>& in, const Obs& m) {
+        std::vector<World> out;
+        out.reserve(in.size());
+        for (const World& w : in)
+            if (content_ok(m, w) && vision(w, side) == m.visible) out.push_back(w);
+        return out;
+    }
+
+    std::vector<World> expand(const std::vector<World>& in, const Obs& m, double budget_s, long long limit) {
+        std::vector<World> out;
+        if (in.empty()) return out;
+        const int them = !side;
+        const u64 base_ours = in[0].occ[side];
+        const u64 lost = base_ours & ~m.ours;
+        if ((m.ours & ~base_ours) || popcnt(lost) > 1) return out;
+        int lost_sq = lost ? lsb(lost) : -1;
+        u64 to_mask;
+        if (lost_sq >= 0) {
+            int ep_target = side == WHITE ? lost_sq - 8 : lost_sq + 8;
+            to_mask = bit(lost_sq) | ((ep_target >= 0 && ep_target < 64) ? bit(ep_target) : 0);
+        } else {
+            to_mask = ~m.empty & ~base_ours;
+        }
+        const int home = them == WHITE ? 0 : 7;
+        const u64 rook_homes = bit(sq(0, home)) | bit(sq(7, home));
+        const u64 rook_castle_targets = bit(sq(3, home)) | bit(sq(5, home));
+        const u64 king_castle_targets = bit(sq(2, home)) | bit(sq(6, home));
+
+        std::vector<size_t> order(in.size());
+        for (size_t i = 0; i < order.size(); i++) order[i] = i;
+        const bool timed = budget_s > 0;
+        if (timed) std::shuffle(order.begin(), order.end(), rng);
+        const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(timed ? budget_s : 0));
+
+        std::unordered_set<World, WorldHash> seen;
+        seen.reserve(in.size() * 4 + 16);
+        for (size_t count = 0; count < order.size(); count++) {
+            if (timed && (count & 63) == 0 && Clock::now() > deadline) { stat_truncated++; break; }
+            const World& w = in[order[count]];
+            const u64 theirs = w.occ[them];
+            u64 vacated = 0, appear = 0;
+            for (int t = 0; t < 6; t++) {
+                u64 mine = w.bb[t] & theirs;
+                vacated |= mine & m.visible & ~m.their_type[t];
+                appear |= m.their_type[t] & ~mine;
+            }
+            u64 from_mask = ~0ULL;
+            if (vacated) {
+                from_mask = vacated;
+                if (vacated & rook_homes) from_mask |= w.bb[KING] & theirs;
+            }
+            u64 local_to = to_mask;
+            if (appear) local_to &= appear | ((appear & rook_castle_targets) ? king_castle_targets : 0);
+            gen_moves(w, from_mask, local_to, moves);
+            for (const Move& mv : moves) {
+                bool is_ep = mv.to == w.ep && w.ep > 0 && (w.bb[PAWN] & bit(mv.from)) &&
+                             file_of(mv.from) != file_of(mv.to) && !((w.occ[0] | w.occ[1]) & bit(mv.to));
+                if (lost_sq < 0) { if (is_ep) continue; }
+                else if (mv.to != lost_sq && !is_ep) continue;
+                stat_candidates++;
+                World child = w;
+                push(child, mv);
+                if (!content_ok(m, child)) continue;
+                if (vision(child, side) != m.visible) continue;
+                if (seen.insert(child).second) out.push_back(child);
+            }
+        }
+        cap_in_place(out, limit);
+        return out;
+    }
+
+    void apply_ours(std::vector<World>& v, const Move& mv) {
+        std::vector<World> out;
+        out.reserve(v.size());
+        for (World& w : v) {
+            gen_moves(w, bit(mv.from), bit(mv.to), moves);
+            bool ok = false;
+            for (const Move& g : moves) if (g.from == mv.from && g.to == mv.to && g.promo == mv.promo) ok = true;
+            if (!ok) continue;
+            World child = w;
+            push(child, mv);
+            out.push_back(child);
+        }
+        v.swap(out);
+    }
+
+    long long update(const char* obs, double budget_s) {
+        Obs m;
+        if (!m.parse(obs, side)) return -1;
+        history.push_back(std::string("o") + std::string(obs, 64));
+        if (!expect_expand) {
+            worlds = filter(worlds, m);
+            expect_expand = true;
+        } else {
+            worlds = expand(worlds, m, budget_s, cap);
+        }
+        cap_in_place(worlds, cap);
+        prev_obs.assign(obs, 64);
+        return (long long)worlds.size();
+    }
+
+    long long record_move(int from, int to, int promo) {
+        Move mv{(int8_t)from, (int8_t)to, (int8_t)promo};
+        history.push_back("m" + std::to_string(from) + "," + std::to_string(to) + "," + std::to_string(promo));
+        apply_ours(worlds, mv);
+        expect_expand = false;
+        return (long long)worlds.size();
+    }
+
+    // Replay the whole history from the start position with a beam cap.
+    long long rebuild(double budget_s, long long beam) {
+        const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(budget_s));
+        std::vector<World> v{start_position()};
+        bool exp = false;
+        for (const std::string& ev : history) {
+            if (Clock::now() > deadline) { v.clear(); break; }
+            if (ev[0] == 'm') {
+                int f, t, p;
+                std::sscanf(ev.c_str() + 1, "%d,%d,%d", &f, &t, &p);
+                apply_ours(v, Move{(int8_t)f, (int8_t)t, (int8_t)p});
+                exp = false;
+                continue;
+            }
+            Obs m;
+            m.parse(ev.c_str() + 1, side);
+            if (!exp) { v = filter(v, m); exp = true; }
+            else {
+                double left = std::chrono::duration<double>(deadline - Clock::now()).count();
+                v = expand(v, m, std::max(left, 1e-6), beam);
+            }
+            if (v.empty()) break;
+        }
+        if (!v.empty()) worlds.swap(v);
+        else worlds.clear();
+        return (long long)worlds.size();
+    }
+
+    long long danger_index() const {
+        for (size_t i = 0; i < worlds.size(); i++) {
+            u64 king = worlds[i].bb[KING] & worlds[i].occ[side];
+            if (king && attacked_by(worlds[i], lsb(king), !side)) return (long long)i;
+        }
+        return -1;
+    }
+};
+
+void to_fields(const World& w, unsigned long long* out) {
+    for (int t = 0; t < 6; t++) out[t] = w.bb[t];
+    out[6] = w.occ[WHITE];
+    out[7] = w.occ[BLACK];
+    out[8] = w.castling;
+    out[9] = w.ep < 0 ? ~0ULL : (u64)w.ep;
+    out[10] = w.turn;
+}
+
+World from_fields(const unsigned long long* in) {
+    World w{};
+    for (int t = 0; t < 6; t++) w.bb[t] = in[t];
+    w.occ[WHITE] = in[6];
+    w.occ[BLACK] = in[7];
+    w.castling = in[8];
+    w.ep = in[9] == ~0ULL ? -1 : (int8_t)in[9];
+    w.turn = (uint8_t)(in[10] ? 1 : 0);
+    return w;
+}
+
+}  // namespace
+
+#ifdef _WIN32
+#define FT_API extern "C" __declspec(dllexport)
+#else
+#define FT_API extern "C" __attribute__((visibility("default")))
+#endif
+
+FT_API void* ft_new(int side, unsigned long long seed) { return new Tracker(side ? WHITE : BLACK, seed); }
+FT_API void ft_free(void* h) { delete static_cast<Tracker*>(h); }
+FT_API void ft_set_cap(void* h, long long cap) { static_cast<Tracker*>(h)->cap = cap; }
+FT_API long long ft_update(void* h, const char* obs, double budget_s) { return static_cast<Tracker*>(h)->update(obs, budget_s); }
+FT_API long long ft_record_move(void* h, int from, int to, int promo) { return static_cast<Tracker*>(h)->record_move(from, to, promo); }
+FT_API long long ft_size(void* h) { return (long long)static_cast<Tracker*>(h)->worlds.size(); }
+FT_API void ft_world(void* h, long long i, unsigned long long* out) { to_fields(static_cast<Tracker*>(h)->worlds[(size_t)i], out); }
+// Bulk export: writes min(n, size) worlds as 11 u64 fields each; returns count.
+FT_API long long ft_dump(void* h, unsigned long long* out, long long n) {
+    auto* t = static_cast<Tracker*>(h);
+    long long count = std::min(n, (long long)t->worlds.size());
+    for (long long i = 0; i < count; i++) to_fields(t->worlds[(size_t)i], out + 11 * i);
+    return count;
+}
+FT_API long long ft_danger_index(void* h) { return static_cast<Tracker*>(h)->danger_index(); }
+FT_API long long ft_rebuild(void* h, double budget_s, long long beam) { return static_cast<Tracker*>(h)->rebuild(budget_s, beam); }
+FT_API void ft_set_single(void* h, const unsigned long long* in) {
+    auto* t = static_cast<Tracker*>(h);
+    t->worlds.assign(1, from_fields(in));
+}
+FT_API void ft_stats(void* h, long long* out) {
+    auto* t = static_cast<Tracker*>(h);
+    out[0] = t->stat_capped; out[1] = t->stat_truncated; out[2] = t->stat_candidates;
+}

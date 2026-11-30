@@ -198,6 +198,9 @@ class ExactTracker:
     def size(self) -> int:
         return len(self.worlds_)
 
+    def world_keys(self):
+        return {world_key(w) for w in self.worlds_}
+
     # ------------------------------------------------------------ steps
     def _apply_ours(self, worlds, move):
         out = []
