@@ -33,7 +33,8 @@ import chess
 
 from referee import fow_moves
 from boardeval.decide import choose
-from boardeval.evaluator import get_eval_config, terminal_score, threat_overhang
+from boardeval.evaluator import (PIECE_VALUES, get_eval_config, terminal_score,
+                                 threat_overhang)
 from boardeval.reply import mix_with_clairvoyant, rank_moves, to_distribution
 from boardeval.weighting import sample_worlds, veto_weights
 from bot.belief_sources import get_belief_source
@@ -164,6 +165,51 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
     return value - threat_overhang(x2, side)
 
 
+def score_pair_depth2(world, move, side, truth_eval):
+    """2-ply min-max for one (world, move): our move -> their best reply ->
+    our best response -> eval. Beta cutoff: a reply branch is abandoned once
+    our best response already beats the running min (that reply cannot be
+    their best). Replies are searched captures-first so cutoffs come early.
+
+    This is what sees the fog-raid/trap class one move before the 1-ply risk
+    filter hits floor=1.0: a quiet move whose EVERY continuation loses scores
+    -WIN here while still scoring "fine" at depth 1.
+    """
+    x2 = world.copy(stack=False)
+    if not world.is_pseudo_legal(move):
+        return 0.0
+    x2.push(move)
+    terminal = terminal_score(x2, side)
+    if terminal is not None:
+        return terminal
+    replies = list(fow_moves(x2))
+    if not replies:
+        return truth_eval(x2, side)
+    replies.sort(key=lambda r: -(PIECE_VALUES.get(x2.piece_type_at(r.to_square) or 0, 0)))
+    best_min = None
+    for reply in replies:
+        x2.push(reply)
+        t2 = terminal_score(x2, side)
+        if t2 is not None:
+            value = t2
+        else:
+            best_max = None
+            for response in fow_moves(x2):
+                x2.push(response)
+                t3 = terminal_score(x2, side)
+                v = t3 if t3 is not None else truth_eval(x2, side)
+                x2.pop()
+                if best_max is None or v > best_max:
+                    best_max = v
+                if best_min is not None and best_max >= best_min:
+                    break  # beta cutoff: this reply can't be their best
+            value = best_max if best_max is not None else truth_eval(x2, side)
+        x2.pop()
+        if best_min is None or value < best_min:
+            best_min = value
+    return best_min
+
+
 def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
                   log_weights=None, penalties=None):
     """Proposal step 2: the always-ready safe move. A handful of worlds x
@@ -202,7 +248,7 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
               predictor=None, state=None, danger_index=None,
               eval_config=None, belief_source=None, now=time.monotonic,
-              log_weights=None):
+              log_weights=None, extra_penalties=None):
     """Run one turn. Returns (uci, diagnostics). Never raises for lack of time.
 
     worlds: candidate world boards (the tracker's scored slice, or the stub's
@@ -240,10 +286,18 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
         allowed = list(legal_moves)
     penalties = {mv: float(m) * cfg.risk_penalty
                  for mv, m in zip(legal_moves, risk_mass)}
+    if extra_penalties:
+        # e.g. the entry point's reversal discourager — the bot was observed
+        # oscillating pieces (f3<->g1, e4<->c3, king shuffles) because each
+        # turn re-evaluates from scratch and ties break arbitrarily.
+        for mv, cp in extra_penalties.items():
+            if mv in penalties:
+                penalties[mv] += cp
 
     fallback = pimc_fallback(worlds, allowed, side, cfg, evals['truth'], rng,
                              log_weights=log_weights, penalties=penalties)
     incumbent = fallback
+    last_round = None
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
             'risk': {'floor': floor, 'allowed': len(allowed),
                      'legal': len(legal_moves), **risk_info}}
@@ -293,6 +347,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                    'move': None, 'rejected': 'all_vetoed'})
             continue
         incumbent = move
+        last_round = (candidates, values, agg_weights, picked)
         diag['completed_rounds'] += 1
         diag['rounds'].append({
             'k': len(picked), 'm': len(candidates), 'move': move,
@@ -302,5 +357,33 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                       [c.uci() for c in mv] if isinstance(mv, list) else mv
                       for name, mv in (slots or {}).items()} if slots else None,
         })
+
+    # Depth-2 re-search on the leaders (configs.deep_topk docstring). Same
+    # incumbent rules: only a COMPLETED deep round replaces the move.
+    if (cfg.deep_topk > 0 and diag['completed_rounds'] > 0
+            and now() < deadline):
+        candidates, values, agg_weights, picked = last_round
+        order = np.argsort(-(np.asarray(values) @ agg_weights))
+        deep = [candidates[int(i)] for i in order[:cfg.deep_topk]]
+        deep_values = np.zeros((len(deep), len(picked)))
+        aborted = False
+        for wi, world in enumerate(picked):
+            for mi, move in enumerate(deep):
+                if now() >= deadline:
+                    aborted = True
+                    break
+                deep_values[mi, wi] = score_pair_depth2(
+                    world, move, side, evals['truth']) - penalties[move]
+            if aborted:
+                break
+        if not aborted:
+            move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
+                                       weights=agg_weights, lam=cfg.lam,
+                                       veto_threshold=cfg.risk_cap)
+            incumbent = move
+            diag['completed_rounds'] += 1
+            diag['rounds'].append({'depth': 2, 'k': len(picked),
+                                   'm': len(deep), 'move': move,
+                                   'vetoed': choice_diag['vetoed']})
 
     return incumbent, diag

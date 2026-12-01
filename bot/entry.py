@@ -103,6 +103,7 @@ def main():
     print('ready', flush=True)
 
     tracker_seconds = 0.0  # spent on observations since our last move
+    last_uci = None  # our previous move, for the reversal discourager
     for raw in sys.stdin:
         line = raw.strip()
         if len(line) == 64 and set(line) <= OBSERVATION_CHARACTERS:
@@ -139,10 +140,18 @@ def main():
                       file=sys.stderr, flush=True)
                 worlds, log_weights = tracker.worlds(), None
         budget = max(0.1, budget_for(remaining, increment) - tracker_seconds)
+        # Reversal discourager: undoing our previous move costs 60 cp —
+        # observed oscillation (f3<->g1, king shuffles) wastes tempi in FoW,
+        # where every quiet ply gifts the opponent information and time.
+        extra = {}
+        if last_uci and len(last_uci) >= 4:
+            reverse = last_uci[2:4] + last_uci[:2]
+            extra = {mv: 60.0 for mv in legal if mv.uci()[:4] == reverse}
         uci, diag = plan_move(
             worlds, legal, side, cfg, budget, rng,
             danger_index=0 if tracker.danger() else None,
-            log_weights=log_weights)
+            log_weights=log_weights, extra_penalties=extra)
+        last_uci = uci
         tracker.record_move(chess.Move.from_uci(uci))
         if hasattr(tracker, 'time_budget'):
             tracker.time_budget = tracker_budget(remaining)

@@ -50,6 +50,12 @@ class PlannerConfig:
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).
     widening: tuple = ((8, 6), (8, None), (16, None), (32, None))
+    # Depth-2 re-search (Dec 1, after the fog-raid losses): after the widening
+    # rounds, the top deep_topk candidates get a pruned 2-ply min-max
+    # (our move -> their reply -> our best response) on the last round's world
+    # sample. Catches the raid/trap class (ahonj1e0, qkamyn7k, zhgf2qgt ply 32:
+    # risk_floor hit 1.000 only after the net closed). 0 disables.
+    deep_topk: int = 5
     fallback_worlds: int = 3        # worlds for the always-ready PIMC floor
 
 

@@ -20,7 +20,8 @@ from bot.belief_sources import (DiffusionSource, NaiveBoardSource,
                                 TrueBoardSource, get_belief_source)
 from bot.beliefs import classes_from_board
 from bot.configs import METHODS, for_method
-from bot.planner import move_risk, plan_move, pimc_fallback, score_pair
+from bot.planner import (move_risk, plan_move, pimc_fallback, score_pair,
+                         score_pair_depth2)
 from bot.shortlist import build_shortlist, eval_after_best_reply
 
 
@@ -139,7 +140,9 @@ def test_full_rounds_and_determinism():
                             np.random.default_rng(7))
     uci2, diag2 = plan_move([world], legal, chess.WHITE, cfg, 30.0,
                             np.random.default_rng(7))
-    assert diag1['completed_rounds'] == len(cfg.widening)
+    expected = len(cfg.widening) + (1 if cfg.deep_topk > 0 else 0)
+    assert diag1['completed_rounds'] == expected, 'widening rounds + deep round'
+    assert diag1['rounds'][-1].get('depth') == 2, 'deep round runs last'
     assert uci1 == uci2, 'same seed -> same move'
     assert uci1 in {mv.uci() for mv in legal}
     print('ok: all rounds complete; deterministic under a fixed seed')
@@ -225,6 +228,90 @@ def test_classes_from_board_matches_fen_parser():
     print('ok: classes_from_board == sample.fen_board_to_classes')
 
 
+def _brute_force_depth2(world, move, side):
+    """Reference 2-ply min-max with no pruning, for equality testing."""
+    from boardeval.evaluator import terminal_score as term
+    x2 = world.copy(stack=False)
+    x2.push(move)
+    t = term(x2, side)
+    if t is not None:
+        return t
+    replies = list(fow_moves(x2))
+    if not replies:
+        return material_eval(x2, side)
+    reply_values = []
+    for reply in replies:
+        x2.push(reply)
+        t2 = term(x2, side)
+        if t2 is not None:
+            reply_values.append(t2)
+        else:
+            responses = list(fow_moves(x2))
+            if not responses:
+                reply_values.append(material_eval(x2, side))
+            else:
+                best = None
+                for response in responses:
+                    x2.push(response)
+                    t3 = term(x2, side)
+                    v = t3 if t3 is not None else material_eval(x2, side)
+                    x2.pop()
+                    best = v if best is None or v > best else best
+                reply_values.append(best)
+        x2.pop()
+    return min(reply_values)
+
+
+def test_depth2_matches_brute_force():
+    # Pruned search must equal the unpruned reference on every legal move of
+    # a small tactical position (white Q + N vs black R + K, kings apart).
+    world = FowBoard(None)
+    world.set_piece_at(chess.A1, chess.Piece.from_symbol('K'))
+    world.set_piece_at(chess.D4, chess.Piece.from_symbol('Q'))
+    world.set_piece_at(chess.F3, chess.Piece.from_symbol('N'))
+    world.set_piece_at(chess.H8, chess.Piece.from_symbol('k'))
+    world.set_piece_at(chess.D8, chess.Piece.from_symbol('r'))
+    world.turn = chess.WHITE
+    world.castling_rights = 0
+    for move in fow_moves(world):
+        fast = score_pair_depth2(world, move, chess.WHITE, material_eval)
+        slow = _brute_force_depth2(world, move, chess.WHITE)
+        assert abs(fast - slow) < 1e-9, f'{move.uci()}: {fast} != {slow}'
+    print('ok: depth-2 pruned search == brute-force reference (all moves)')
+
+
+def test_depth2_sees_hanging_queen_recovery_difference():
+    # Qd4xd8 wins the rook outright at depth 2 (their best reply cannot
+    # recover it); a quiet move leaves the rook alive. Depth 2 must rank the
+    # capture clearly above the quiet move.
+    world = FowBoard(None)
+    world.set_piece_at(chess.A1, chess.Piece.from_symbol('K'))
+    world.set_piece_at(chess.D4, chess.Piece.from_symbol('Q'))
+    world.set_piece_at(chess.H8, chess.Piece.from_symbol('k'))
+    world.set_piece_at(chess.D8, chess.Piece.from_symbol('r'))
+    world.turn = chess.WHITE
+    world.castling_rights = 0
+    capture = score_pair_depth2(world, chess.Move.from_uci('d4d8'),
+                                chess.WHITE, material_eval)
+    quiet = score_pair_depth2(world, chess.Move.from_uci('a1a2'),
+                              chess.WHITE, material_eval)
+    assert capture > quiet + 300, 'depth 2 must bank the rook'
+    print('ok: depth-2 values a clean capture over a quiet move')
+
+
+def test_extra_penalties_steer_choice():
+    world = start_world()
+    legal = list(fow_moves(world))
+    base_uci, _ = plan_move([world], legal, chess.WHITE, METHODS['A'], 10.0,
+                            np.random.default_rng(3))
+    base_move = next(mv for mv in legal if mv.uci() == base_uci)
+    heavy = {base_move: 100_000.0}
+    new_uci, _ = plan_move([world], legal, chess.WHITE, METHODS['A'], 10.0,
+                           np.random.default_rng(3), extra_penalties=heavy)
+    assert new_uci != base_uci, 'a huge penalty must steer the choice away'
+    print('ok: extra penalties (reversal discourager) steer the choice')
+
+
 def test_stub_world_always_has_both_kings():
     # Regression: kings hide all game, so the enemy king is often absent from
     # a last-seen reconstruction. A world with no enemy king evaluates +WIN
@@ -275,6 +362,9 @@ if __name__ == '__main__':
     test_move_risk_and_filter()
     test_sample_worlds_precomputed_log_weights()
     test_classes_from_board_matches_fen_parser()
+    test_depth2_matches_brute_force()
+    test_depth2_sees_hanging_queen_recovery_difference()
+    test_extra_penalties_steer_choice()
     test_stub_world_always_has_both_kings()
     test_fallback_veto()
     print('all planner tests passed')
