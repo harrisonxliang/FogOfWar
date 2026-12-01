@@ -158,6 +158,7 @@ def main():
         size = tracker.size() if hasattr(tracker, 'size') else 1
         risk = diag.get('risk', {})
         print(f'[bot] ply move={uci} rounds={diag["completed_rounds"]} '
+              f'cpp={1 if diag.get("cpp") else 0} '
               f'clock={remaining:.1f} worlds={len(worlds)} tracker={tracker_seconds:.2f}s '
               f'S_after={size} scored={belief_info.get("scored", 0)} '
               f'risk_floor={risk.get("floor", 0):.3f} '

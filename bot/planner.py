@@ -113,7 +113,8 @@ def move_risk(worlds, legal_moves, side, log_weights=None, epsilon_veto=0.5,
     return mass, {'risk_worlds': len(used)}
 
 
-def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
+def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
+               searcher=None):
     """V(x, a) for one world and one candidate move."""
     x2 = world.copy(stack=False)
     x2.push(move)
@@ -123,7 +124,10 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
 
     if cfg.beta >= 1.0:
         # Clairvoyant opponent (method A / fallback): their best reply on the
-        # true x2. No belief source, no distribution — one minimization.
+        # true x2. With the C++ kernel this is a real alpha-beta search; the
+        # Python 1-ply min is the fail-open fallback.
+        if searcher is not None:
+            return searcher(x2, side, cfg.search_depth)
         return eval_after_best_reply(x2, truth_eval, side)
 
     replies = fow_moves(x2)  # they always know their own moves (on this world)
@@ -268,6 +272,13 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     evals = dict(evals, reply=_memoized(evals['reply']),
                  truth=_memoized(evals['truth']))
     source = belief_source or get_belief_source(cfg, predictor=predictor)
+    searcher = None
+    if cfg.use_cpp_search:
+        try:
+            from bot.cpp_search import get_searcher
+            searcher = get_searcher()
+        except Exception:
+            searcher = None  # fail-open: Python paths carry the move
 
     # Risk first: king-loss mass for EVERY legal move over a weighted world
     # sample. Post-mortem Dec 1: mass is a VALUE PENALTY (a 2% death chance
@@ -299,6 +310,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     incumbent = fallback
     last_round = None
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
+            'cpp': searcher is not None,
             'risk': {'floor': floor, 'allowed': len(allowed),
                      'legal': len(legal_moves), **risk_info}}
 
@@ -330,7 +342,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                     break
                 values[mi, wi] = score_pair(world, move, side, cfg, source,
                                             evals['reply'], evals['truth'],
-                                            rng) - penalties[move]
+                                            rng, searcher=searcher) - penalties[move]
             if aborted:
                 break
         if aborted:
@@ -372,8 +384,16 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 if now() >= deadline:
                     aborted = True
                     break
-                deep_values[mi, wi] = score_pair_depth2(
-                    world, move, side, evals['truth']) - penalties[move]
+                if searcher is not None:
+                    x2 = world.copy(stack=False)
+                    if world.is_pseudo_legal(move):
+                        x2.push(move)
+                        value = searcher(x2, side, cfg.search_depth + 1)
+                    else:
+                        value = 0.0
+                else:
+                    value = score_pair_depth2(world, move, side, evals['truth'])
+                deep_values[mi, wi] = value - penalties[move]
             if aborted:
                 break
         if not aborted:

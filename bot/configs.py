@@ -56,6 +56,13 @@ class PlannerConfig:
     # sample. Catches the raid/trap class (ahonj1e0, qkamyn7k, zhgf2qgt ply 32:
     # risk_floor hit 1.000 only after the net closed). 0 disables.
     deep_topk: int = 5
+    # C++ search kernel (Dec 2): when the compiled tracker DLL includes
+    # ft_search, V(world, move) on the beta=1 path comes from alpha-beta at
+    # search_depth with FoW quiescence (no stand-pat while the mover's king is
+    # attacked), and the deep round runs search_depth+1 on the top-5. DLL
+    # missing/old -> Python 1-ply + depth-2 paths, unchanged (fail-open).
+    use_cpp_search: bool = True
+    search_depth: int = 4           # bench: d4 ~2 ms/call, d5 (deep round) ~17 ms
     fallback_worlds: int = 3        # worlds for the always-ready PIMC floor
 
 

@@ -531,6 +531,165 @@ World from_fields(const unsigned long long* in) {
     return w;
 }
 
+// ======================= search kernel (P3, David) =========================
+// Alpha-beta + quiescence over the SAME World / gen_moves / push / vision as
+// the tracker above — this section only CONSUMES the verified machinery.
+// Differential-tested from Python (bot/test_cpp_search.py):
+//   ft_eval(fog=1)              == boardeval.evaluator.material_eval(fog=True)
+//   ft_search(use_qsearch=0)    == pure minimax with the same eval at the leaf
+// FoW semantics mirror boardeval.evaluator.terminal_score exactly: no check
+// rule; whoever moves next can take a hanging king; missing king = decided.
+
+const double S_WIN = 100000.0;
+const double S_PIECE[6] = {100, 300, 310, 500, 900, 0};
+const double S_PAWN_RANK[8] = {0, 0, 2, 5, 10, 20, 40, 0};
+const double S_RING[4] = {12, 8, 4, 0};  // centrality for N/B, center ring out
+const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8;
+const int S_QDEPTH = 12;  // quiescence safety cap
+
+inline u64 attackers_bb(const World& w, int s, int by) {
+    const u64 occ = w.occ[0] | w.occ[1], att = w.occ[by];
+    return (KNIGHT_ATT[s] & w.bb[KNIGHT] & att)
+         | (KING_ATT[s] & w.bb[KING] & att)
+         | (PAWN_ATT[!by][s] & w.bb[PAWN] & att)
+         | (diag_att(s, occ) & (w.bb[BISHOP] | w.bb[QUEEN]) & att)
+         | (ortho_att(s, occ) & (w.bb[ROOK] | w.bb[QUEEN]) & att);
+}
+
+// boardeval.evaluator.terminal_score; returns true when decided.
+inline bool s_terminal(const World& w, int side, double* out) {
+    const u64 ok = w.bb[KING] & w.occ[side], tk = w.bb[KING] & w.occ[!side];
+    if (!ok) { *out = -S_WIN; return true; }
+    if (!tk) { *out = S_WIN; return true; }
+    if ((int)w.turn == side && attacked_by(w, lsb(tk), side)) { *out = S_WIN; return true; }
+    if ((int)w.turn != side && attacked_by(w, lsb(ok), !side)) { *out = -S_WIN; return true; }
+    return false;
+}
+
+// boardeval.evaluator.material_eval, term for term.
+double s_eval(const World& w, int side, bool fog) {
+    double terminal;
+    if (s_terminal(w, side, &terminal)) return terminal;
+    double score = 0;
+    for (int c = 0; c <= 1; c++) {
+        const double sign = (c == side) ? 1.0 : -1.0;
+        const u64 own = w.occ[c];
+        for (u64 b = w.bb[PAWN] & own; b; b &= b - 1) {
+            int s = lsb(b);
+            int r = c == WHITE ? rank_of(s) : 7 - rank_of(s);
+            score += sign * (S_PIECE[PAWN] + S_PAWN_RANK[r]);
+        }
+        for (int pt : {KNIGHT, BISHOP}) {
+            for (u64 b = w.bb[pt] & own; b; b &= b - 1) {
+                int s = lsb(b);
+                int ring = std::max(std::abs(2 * file_of(s) - 7),
+                                    std::abs(2 * rank_of(s) - 7));  // 1,3,5,7
+                score += sign * (S_PIECE[pt] + S_RING[(ring - 1) / 2]);
+            }
+        }
+        score += sign * (S_PIECE[ROOK] * popcnt(w.bb[ROOK] & own)
+                         + S_PIECE[QUEEN] * popcnt(w.bb[QUEEN] & own));
+        // Shelter pawns in front of the king.
+        const int king = lsb(w.bb[KING] & own);
+        const int step = c == WHITE ? 1 : -1;
+        const int kr = rank_of(king), kf = file_of(king);
+        if (kr + step >= 0 && kr + step <= 7)
+            for (int df = -1; df <= 1; df++) {
+                int f = kf + df;
+                if (f >= 0 && f < 8 && (w.bb[PAWN] & own & bit(sq(f, kr + step))))
+                    score += sign * 12.0;
+            }
+    }
+    const int our_king = lsb(w.bb[KING] & w.occ[side]);
+    const int their_king = lsb(w.bb[KING] & w.occ[!side]);
+    score -= 25.0 * popcnt(attackers_bb(w, our_king, !side));
+    score += 25.0 * popcnt(attackers_bb(w, their_king, side));
+    if (fog) {
+        const u64 vis[2] = {vision(w, 0), vision(w, 1)};
+        for (int c = 0; c <= 1; c++) {
+            const double sign = (c == side) ? 1.0 : -1.0;
+            const int king = lsb(w.bb[KING] & w.occ[c]);
+            const int hidden = popcnt(attackers_bb(w, king, !c) & ~vis[c]);
+            const u64 key = (w.bb[KNIGHT] | w.bb[BISHOP] | w.bb[ROOK]
+                             | w.bb[QUEEN] | w.bb[KING]) & w.occ[c];
+            const int seen = popcnt(key & vis[!c]);
+            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen);
+        }
+    }
+    return score;
+}
+
+struct SearchCtx { int side; bool use_q; long long nodes; };
+
+inline void s_order_captures_first(const World& w, std::vector<Move>& mv) {
+    std::stable_sort(mv.begin(), mv.end(), [&](const Move& a, const Move& b) {
+        int va = type_at(w, a.to), vb = type_at(w, b.to);
+        return (va < 0 ? -1.0 : S_PIECE[va]) > (vb < 0 ? -1.0 : S_PIECE[vb]);
+    });
+}
+
+double s_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int qdepth) {
+    ctx.nodes++;
+    double terminal;
+    if (s_terminal(w, ctx.side, &terminal)) return terminal;
+    const bool maximizing = (int)w.turn == ctx.side;
+    const double stand = s_eval(w, ctx.side, true);
+    if (qdepth <= 0) return stand;
+    // FoW's "in check": OUR king attacked with US to move. No stand-pat —
+    // every move is searched, which is what turns qsearch into trap/mate
+    // detection (the python depth-2 couldn't see this class).
+    const int mover_king = lsb(w.bb[KING] & w.occ[w.turn]);
+    const bool evade = maximizing && attacked_by(w, mover_king, !w.turn);
+    if (!evade) {
+        if (maximizing) { if (stand >= beta) return stand; alpha = std::max(alpha, stand); }
+        else { if (stand <= alpha) return stand; beta = std::min(beta, stand); }
+    }
+    std::vector<Move> mv;
+    u64 targets = evade ? ~0ULL : w.occ[!w.turn];
+    if (!evade && w.ep > 0) targets |= bit(w.ep);  // ep captures land on empty
+    gen_moves(w, ~0ULL, targets, mv);
+    if (mv.empty()) {
+        if (!evade) return stand;
+        return maximizing ? -S_WIN : S_WIN;  // no legal moves = mover loses
+    }
+    s_order_captures_first(w, mv);
+    double best = evade ? (maximizing ? -1e18 : 1e18) : stand;
+    for (const Move& m : mv) {
+        World child = w;
+        push(child, m);
+        double v = s_qsearch(child, ctx, alpha, beta, qdepth - 1);
+        if (maximizing) { best = std::max(best, v); alpha = std::max(alpha, v); }
+        else { best = std::min(best, v); beta = std::min(beta, v); }
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
+double s_search(const World& w, SearchCtx& ctx, int depth, double alpha, double beta) {
+    ctx.nodes++;
+    double terminal;
+    if (s_terminal(w, ctx.side, &terminal)) return terminal;
+    if (depth <= 0)
+        return ctx.use_q ? s_qsearch(w, ctx, alpha, beta, S_QDEPTH)
+                         : s_eval(w, ctx.side, true);
+    std::vector<Move> mv;
+    gen_moves(w, ~0ULL, ~0ULL, mv);
+    if (mv.empty()) return s_eval(w, ctx.side, true);  // mirrors python reference
+    s_order_captures_first(w, mv);
+    const bool maximizing = (int)w.turn == ctx.side;
+    double best = maximizing ? -1e18 : 1e18;
+    for (const Move& m : mv) {
+        World child = w;
+        push(child, m);
+        double v = s_search(child, ctx, depth - 1, alpha, beta);
+        if (maximizing) { best = std::max(best, v); alpha = std::max(alpha, v); }
+        else { best = std::min(best, v); beta = std::min(beta, v); }
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+// ===================== end search kernel (P3, David) =======================
+
 }  // namespace
 
 #ifdef _WIN32
@@ -562,4 +721,18 @@ FT_API void ft_set_single(void* h, const unsigned long long* in) {
 FT_API void ft_stats(void* h, long long* out) {
     auto* t = static_cast<Tracker*>(h);
     out[0] = t->stat_capped; out[1] = t->stat_truncated; out[2] = t->stat_candidates;
+}
+
+// ---- search kernel exports (P3; board as the same 11-u64 field layout) ----
+FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {
+    World w = from_fields(fields);
+    return s_eval(w, side ? WHITE : BLACK, fog != 0);
+}
+FT_API double ft_search(const unsigned long long* fields, int side, int depth,
+                        int use_qsearch, long long* nodes_out) {
+    World w = from_fields(fields);
+    SearchCtx ctx{side ? WHITE : BLACK, use_qsearch != 0, 0};
+    double value = s_search(w, ctx, depth, -1e18, 1e18);
+    if (nodes_out) *nodes_out = ctx.nodes;
+    return value;
 }
