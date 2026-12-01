@@ -57,7 +57,8 @@ def veto_weights(log_weights, epsilon_veto=0.5):
 
 
 def sample_worlds(fens, k, rng, predictor=None, state=None, epsilon=0.25,
-                  temperature=1.0, mode='weighted-sample', danger_index=None):
+                  temperature=1.0, mode='weighted-sample', danger_index=None,
+                  log_weights=None):
     """Select worlds and their aggregation weights.
 
     Returns (indices, agg_weights, diag):
@@ -67,17 +68,24 @@ def sample_worlds(fens, k, rng, predictor=None, state=None, epsilon=0.25,
       diag         — {'captured_mass', 'ess_full', 'probabilities'} (None-valued
                      when no model).
 
+    log_weights: precomputed scores aligned with `fens` (the live bot scores
+    once per turn via bot/beliefs.py and reuses them here, in aggregation, and
+    in the risk filter). Without it, `predictor` triggers the score() path;
+    with neither, selection is uniform (the ablation baseline).
+
     mode: 'weighted-sample' (default, WOR ∝ w~) | 'top-k' (deterministic
-    truncation by w~) | 'uniform' (ablation baseline). Falls back to uniform
-    when predictor is None. |S| <= k always takes everything (weights still
-    returned for aggregation). danger_index, when given, is force-included by
-    replacing the lowest-w~ pick; it enters with its own w~ like any other.
+    truncation by w~) | 'uniform' (ablation baseline). |S| <= k always takes
+    everything (weights still returned for aggregation). danger_index, when
+    given, is force-included by replacing the lowest-w~ pick; it enters with
+    its own w~ like any other.
     """
     n = len(fens)
     if mode not in SELECTION_MODES:
         raise ValueError(f'unknown selection mode: {mode!r} (see NOTES.md §0)')
     p = None
-    if predictor is not None:
+    if log_weights is not None:
+        p = mixed_probabilities(log_weights, epsilon, temperature)
+    elif predictor is not None:
         log_weights = score(predictor, state, fens)
         p = mixed_probabilities(log_weights, epsilon, temperature)
 

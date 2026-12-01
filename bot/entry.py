@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chess
 import numpy as np
 
+from bot.beliefs import make_weighter
 from bot.configs import for_method
 from bot.planner import plan_move
 from bot.stub_tracker import StubTracker
@@ -34,9 +35,11 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 
 
 def budget_for(remaining: float, increment: float) -> float:
-    """Simple v1 time manager: spread the base over ~30 moves, bank most of
-    the increment, never commit more than a quarter of what's left."""
-    return max(0.05, min(remaining / 30.0 + 0.8 * increment, remaining / 4.0))
+    """Time manager v2: the arena bot was BANKING time (median 109 s left at
+    game end) while finishing zero planner rounds — spend it. Spread the base
+    over ~16 moves, bank most of the increment, never commit more than a
+    quarter of what's left."""
+    return max(0.1, min(remaining / 16.0 + 0.8 * increment, remaining / 4.0))
 
 
 def tracker_budget(remaining: float) -> float:
@@ -73,6 +76,13 @@ def main():
     parser.add_argument('--cap', type=int, default=None,
                         help='exact tracker: max |S| (default 100k compiled, 5k Python; '
                              'see tracker/PROGRESS.md)')
+    parser.add_argument('--belief', default='checkpoints/v1/belief.onnx',
+                        help='ONNX belief model for likelihood weighting; '
+                             'missing file = weighting off (uniform)')
+    parser.add_argument('--no-belief', action='store_true',
+                        help='force weighting off (the uniform ablation)')
+    parser.add_argument('--score-cap', type=int, default=1536,
+                        help='max worlds scored by the belief model per turn')
     args = parser.parse_args()
 
     if sys.stdin.readline().strip().lower() != 'fow':
@@ -86,6 +96,9 @@ def main():
     cfg = for_method(args.method)
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
+    weighter = None if args.no_belief else make_weighter(args.belief, side)
+    if weighter is not None:
+        print('[bot] belief weighting: ON', file=sys.stderr, flush=True)
     rng = np.random.default_rng(args.seed)
     print('ready', flush=True)
 
@@ -95,6 +108,13 @@ def main():
         if len(line) == 64 and set(line) <= OBSERVATION_CHARACTERS:
             started = time.monotonic()
             tracker.update(line)
+            if weighter is not None:
+                try:
+                    weighter.observe(line)
+                except Exception as error:
+                    print(f'[bot] belief state failed ({error}); weighting OFF',
+                          file=sys.stderr, flush=True)
+                    weighter = None
             tracker_seconds += time.monotonic() - started
             continue
         try:
@@ -107,17 +127,33 @@ def main():
         if not legal:
             return  # nothing to play; the referee will adjudicate
         worlds = tracker.worlds()
-        budget = max(0.05, budget_for(remaining, increment) - tracker_seconds)
+        log_weights, belief_info = None, {}
+        if weighter is not None and len(worlds) > 1:
+            try:
+                started = time.monotonic()
+                worlds, log_weights, belief_info = weighter.score_worlds(
+                    worlds, rng, max_scored=args.score_cap)
+                belief_info['score_s'] = time.monotonic() - started
+            except Exception as error:  # fail open: never cost the move
+                print(f'[bot] world scoring failed ({error}); uniform this turn',
+                      file=sys.stderr, flush=True)
+                worlds, log_weights = tracker.worlds(), None
+        budget = max(0.1, budget_for(remaining, increment) - tracker_seconds)
         uci, diag = plan_move(
             worlds, legal, side, cfg, budget, rng,
-            danger_index=0 if tracker.danger() else None)
+            danger_index=0 if tracker.danger() else None,
+            log_weights=log_weights)
         tracker.record_move(chess.Move.from_uci(uci))
         if hasattr(tracker, 'time_budget'):
             tracker.time_budget = tracker_budget(remaining)
         size = tracker.size() if hasattr(tracker, 'size') else 1
+        risk = diag.get('risk', {})
         print(f'[bot] ply move={uci} rounds={diag["completed_rounds"]} '
               f'clock={remaining:.1f} worlds={len(worlds)} tracker={tracker_seconds:.2f}s '
-              f'S_after={size}', file=sys.stderr, flush=True)
+              f'S_after={size} scored={belief_info.get("scored", 0)} '
+              f'risk_floor={risk.get("floor", 0):.3f} '
+              f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")}',
+              file=sys.stderr, flush=True)
         tracker_seconds = 0.0
         print('move ' + uci, flush=True)
 

@@ -36,6 +36,11 @@ def stage(dest: Path) -> list[Path]:
     # (a Windows .dll would be useless on Linux).
     (dest / 'tracker' / 'cpp').mkdir(parents=True)
     shutil.copy(ROOT / 'tracker' / 'cpp' / 'fowtrack.cpp', dest / 'tracker' / 'cpp' / 'fowtrack.cpp')
+    # Belief model: likelihood weighting needs the ONNX file (ONNX Runtime is
+    # in the arena image; bot/entry.py falls back to uniform if it's absent).
+    (dest / 'checkpoints' / 'v1').mkdir(parents=True)
+    shutil.copy(ROOT / 'checkpoints' / 'v1' / 'belief.onnx',
+                dest / 'checkpoints' / 'v1' / 'belief.onnx')
     for name in TOP_FILES:
         shutil.copy(ROOT / name, dest / name)
     for package in PACKAGES:

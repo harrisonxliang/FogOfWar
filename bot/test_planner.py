@@ -15,10 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chess
 from referee import FowBoard, fow_moves
 from boardeval.evaluator import WIN, material_eval
+from boardeval.weighting import sample_worlds
 from bot.belief_sources import (DiffusionSource, NaiveBoardSource,
                                 TrueBoardSource, get_belief_source)
+from bot.beliefs import classes_from_board
 from bot.configs import METHODS, for_method
-from bot.planner import plan_move, pimc_fallback, score_pair
+from bot.planner import move_risk, plan_move, pimc_fallback, score_pair
 from bot.shortlist import build_shortlist, eval_after_best_reply
 
 
@@ -162,6 +164,67 @@ def test_partial_round_discarded():
     print('ok: deadline mid-round -> partial round discarded, fallback stands')
 
 
+def _risk_worlds():
+    # World A: black rook b8 — stepping the king onto the b-file loses.
+    # World B: rook on c8 instead — every king move is safe.
+    # White pieces are IDENTICAL in both (the tracker invariant).
+    worlds = []
+    for rook_square in (chess.B8, chess.C8):
+        world = FowBoard(None)
+        world.set_piece_at(chess.A1, chess.Piece.from_symbol('K'))
+        world.set_piece_at(rook_square, chess.Piece.from_symbol('r'))
+        world.set_piece_at(chess.H8, chess.Piece.from_symbol('k'))
+        world.turn = chess.WHITE
+        world.castling_rights = 0
+        worlds.append(world)
+    return worlds
+
+
+def test_move_risk_and_filter():
+    worlds = _risk_worlds()
+    legal = list(fow_moves(worlds[0]))  # a1a2, a1b1, a1b2
+    mass, info = move_risk(worlds, legal, chess.WHITE)
+    by_uci = {mv.uci(): m for mv, m in zip(legal, mass)}
+    assert info['risk_worlds'] == 2
+    assert by_uci['a1a2'] == 0.0, 'safe in both worlds'
+    assert abs(by_uci['a1b1'] - 0.5) < 1e-9, 'loses in exactly one of two worlds'
+    assert abs(by_uci['a1b2'] - 0.5) < 1e-9
+    # Weighted: if the model says world B (safe rook) is near-certain, the
+    # b-file risk shrinks toward the epsilon floor but never to zero.
+    mass_w, _ = move_risk(worlds, legal, chess.WHITE,
+                          log_weights=np.array([-20.0, 0.0]), epsilon_veto=0.5)
+    by_w = {mv.uci(): m for mv, m in zip(legal, mass_w)}
+    assert 0.0 < by_w['a1b1'] < 0.5, 'floor keeps danger visible, weight shrinks it'
+    # End to end: the planner must only ever play the min-risk move.
+    uci, diag = plan_move(worlds, legal, chess.WHITE, METHODS['A'], 5.0,
+                          np.random.default_rng(0))
+    assert uci == 'a1a2'
+    assert diag['risk']['allowed'] == 1 and diag['risk']['legal'] == 3
+    print('ok: risk filter (mass, weighting floor, filter-first planning)')
+
+
+def test_sample_worlds_precomputed_log_weights():
+    rng = np.random.default_rng(0)
+    logw = np.array([0.0, -1.0, -2.0, -3.0, -10.0])
+    indices, agg, diag = sample_worlds(list('abcde'), 3, rng,
+                                       log_weights=logw, epsilon=0.25)
+    assert len(indices) == 3 and abs(agg.sum() - 1.0) < 1e-9
+    assert diag['captured_mass'] is not None and 0 < diag['captured_mass'] <= 1
+    assert agg.max() > agg.min(), 'weights must be live, not uniform'
+    print('ok: sample_worlds consumes precomputed log-weights')
+
+
+def test_classes_from_board_matches_fen_parser():
+    from boardgen.sample import fen_board_to_classes
+    boards = [FowBoard(), _risk_worlds()[0], start_world()]
+    boards[2].push(chess.Move.from_uci('e2e4'))
+    for board in boards:
+        fast = classes_from_board(board)
+        reference = fen_board_to_classes(board.board_fen(), True)  # no flip
+        assert (fast == reference).all(), 'bitboard path must equal FEN parser'
+    print('ok: classes_from_board == sample.fen_board_to_classes')
+
+
 def test_stub_world_always_has_both_kings():
     # Regression: kings hide all game, so the enemy king is often absent from
     # a last-seen reconstruction. A world with no enemy king evaluates +WIN
@@ -209,6 +272,9 @@ if __name__ == '__main__':
     test_fallback_first_and_zero_budget()
     test_full_rounds_and_determinism()
     test_partial_round_discarded()
+    test_move_risk_and_filter()
+    test_sample_worlds_precomputed_log_weights()
+    test_classes_from_board_matches_fen_parser()
     test_stub_world_always_has_both_kings()
     test_fallback_veto()
     print('all planner tests passed')

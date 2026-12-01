@@ -26,8 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import chess
 
-from referee import fow_moves, observation
-from boardeval.evaluator import KEY_PIECES, PIECE_VALUES, terminal_score
+from referee import fow_moves
+from tracker.fastvision import board_vision
+from boardeval.evaluator import PIECE_VALUES, terminal_score
 
 CAPTURE_SLOTS = 4  # at most this many capture moves force-included, by victim value
 
@@ -53,21 +54,21 @@ def eval_after_best_reply(x2, evaluate, side):
     return best if best is not None else evaluate(x2, side)
 
 
-def _count_seen_key_pieces(board, side, enemy_view):
-    return sum(1 for sq, piece in board.piece_map().items()
-               if piece.color == side and piece.piece_type in KEY_PIECES
-               and enemy_view[sq] != '?')
+def _seen_key_pieces(board, side, enemy_mask):
+    """Count of side's key pieces inside the enemy's vision bitmask."""
+    key_bb = ((board.knights | board.bishops | board.rooks | board.queens
+               | board.kings) & board.occupied_co[side])
+    return (key_bb & enemy_mask).bit_count()
 
 
 def build_shortlist(world, side, legal_moves, reply_eval, m):
     """Returns (moves, diag): the deduped candidate list and which move won
     each slot. `legal_moves` must be the EXACT legal set (from the observation
-    tracker) — the world is only used for scoring and views.
+    tracker) — the world is only used for scoring and views. Views come from
+    tracker.fastvision bitmasks (~14 us vs ~400 us for observation strings).
     """
-    their_view_before = observation(world, not side)
-    our_view_before = observation(world, side)
-    seen_before = _count_seen_key_pieces(world, side, their_view_before)
-    visible_before = sum(1 for ch in our_view_before if ch != '?')
+    seen_before = _seen_key_pieces(world, side, board_vision(world, not side))
+    visible_before = board_vision(world, side).bit_count()
     attackers_before = len(world.attackers(not side, world.king(side)))
 
     cheap, hiding, scouting, safety, captures = {}, [], [], [], []
@@ -79,10 +80,9 @@ def build_shortlist(world, side, legal_moves, reply_eval, m):
         victim = world.piece_at(move.to_square)
         world.push(move)
         cheap[move] = eval_after_best_reply(world, reply_eval, side)
-        their_view_after = observation(world, not side)
-        our_view_after = observation(world, side)
-        hide_gain = seen_before - _count_seen_key_pieces(world, side, their_view_after)
-        scout_gain = sum(1 for ch in our_view_after if ch != '?') - visible_before
+        hide_gain = seen_before - _seen_key_pieces(world, side,
+                                                   board_vision(world, not side))
+        scout_gain = board_vision(world, side).bit_count() - visible_before
         our_king = world.king(side)
         safety_gain = (attackers_before
                        - (len(world.attackers(not side, our_king)) if our_king else 99))

@@ -27,14 +27,17 @@ class PlannerConfig:
     beta: float = 0.0               # clairvoyant-reply mix; 1.0 = method A's opponent
     floor: float = 0.02             # reply-distribution smoothing floor
     lam: float = 0.0                # danger tilt in aggregation
-    veto_delta: float = 0.0         # tolerated king-losing mass over the sample
+    veto_delta: float = 0.02        # tolerated king-loss mass (risk filter + veto);
+                                    # 0 forbade 1%-risk moves even to save a queen
     epsilon: float = 0.25           # sampling epsilon-mix (weighting)
-    epsilon_veto: float = 0.5       # conservative veto epsilon (full-S seam)
+    epsilon_veto: float = 0.5       # conservative veto epsilon (risk filter)
     selection_mode: str = 'weighted-sample'  # | 'top-k' | 'uniform'
     eval_mode: str = 'handcrafted'  # | 'sf-hybrid' | 'sf-full' (gates in NOTES §1)
-    # Anytime widening schedule: (k, m) per round; m=None means every legal move.
-    widening: tuple = ((8, 5), (8, None))
-    fallback_worlds: int = 2        # uniform worlds for the always-ready PIMC floor
+    # Anytime widening schedule: (k, m) per round; m=None means every allowed
+    # move (post risk filter). Wider tail is affordable since the fastvision
+    # fog terms + per-turn eval memo (Nov 30).
+    widening: tuple = ((8, 6), (8, None), (16, None), (32, None))
+    fallback_worlds: int = 3        # worlds for the always-ready PIMC floor
 
 
 METHODS = {

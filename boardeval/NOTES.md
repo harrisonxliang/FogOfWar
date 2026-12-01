@@ -209,6 +209,19 @@ log w(x) = Σ_hidden log p(piece on square). One ONNX batch scores the candidate
   sf-hybrid adds ~0.4–1.2 s; spare time → widen the shortlist (anytime loop).
 - [ ] Clock checks between diffusion batches and between eval blocks.
 - [ ] Dec 1 integration gate: method C end-to-end in budget, diffusion step < ~0.5 s/move.
+- **Arena post-mortem (Nov 30, after 2–29 at ~1300 Elo):** the submitted bot had
+  the belief model wired NOWHERE — `plan_move` defaulted `predictor=None` and
+  entry.py never passed one, so sampling/aggregation/veto all ran uniform. Silent
+  fallbacks hide failures: the weighting fallback made an unwired model look like
+  a working bot. Fixed (bot/beliefs.py + log_weights plumbing); entry now prints
+  `belief weighting: ON` so the wiring is visible in every game log. Second
+  lesson: truth-side fog terms via observation() strings (~1 ms/eval) meant the
+  planner finished 0 rounds on most moves — fastvision masks + per-turn eval memo
+  fixed it (rounds=4 on every move at 180+2). Third: the veto examined only the
+  K sampled worlds; now a risk filter sweeps EVERY legal move over an
+  ε_veto-weighted world sample before anything else runs, and the fallback/rounds
+  only ever see minimum-risk moves (δ=2%). P2 seam: exact full-S per-move danger
+  flags in C++ replace `move_risk` when they land.
 - **Planner status (Nov 26): BUILT** — `bot/` package (planner, shortlist, belief
   sources, configs, stub tracker, protocol entry, local match runner). Method A plays
   full protocol games: 4–0 vs baseline.py, 2–0 vs uniform_random at 60+1, both colors,

@@ -28,8 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import chess
 
-from referee import observation
-
 WIN = 100_000.0
 PIECE_VALUES = {chess.PAWN: 100, chess.KNIGHT: 300, chess.BISHOP: 310,
                 chess.ROOK: 500, chess.QUEEN: 900, chess.KING: 0}
@@ -77,19 +75,24 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
     - hidden attackers: enemy pieces attacking a king from squares OUTSIDE the
       king owner's vision (threats they would not see coming in this world);
     - visibility: key pieces standing inside the enemy's vision mask.
-    Costs two observation() calls; only the truth-side evaluator pays it.
+
+    Vision masks come from tracker.fastvision (bitboards, ~14 us, verified
+    identical to referee.observation) — the string version cost ~400 us per
+    view and made truth-side evals ~1 ms, which is why the planner used to
+    finish zero rounds on most moves.
     """
-    views = {color: observation(board, color) for color in (True, False)}
+    from tracker.fastvision import board_vision
+    vis = {color: board_vision(board, color) for color in (True, False)}
     total = 0.0
     for color, sign in ((side, 1.0), (not side, -1.0)):
-        own_view = views[color]
-        enemy_view = views[not color]
+        own_mask = vis[color]
+        enemy_mask = vis[not color]
         king = board.king(color)
         hidden = sum(1 for sq in board.attackers(not color, king)
-                     if own_view[sq] == '?')
-        seen = sum(1 for sq, piece in board.piece_map().items()
-                   if piece.color == color and piece.piece_type in KEY_PIECES
-                   and enemy_view[sq] != '?')
+                     if not (own_mask >> sq) & 1)
+        key_bb = ((board.knights | board.bishops | board.rooks | board.queens
+                   | board.kings) & board.occupied_co[color])
+        seen = (key_bb & enemy_mask).bit_count()
         total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen)
     return total
 

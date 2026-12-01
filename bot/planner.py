@@ -35,9 +35,81 @@ from referee import fow_moves
 from boardeval.decide import choose
 from boardeval.evaluator import get_eval_config, terminal_score
 from boardeval.reply import mix_with_clairvoyant, rank_moves, to_distribution
-from boardeval.weighting import sample_worlds
+from boardeval.weighting import sample_worlds, veto_weights
 from bot.belief_sources import get_belief_source
 from bot.shortlist import build_shortlist, eval_after_best_reply
+
+
+def _board_key(board):
+    """Hashable position identity (public python-chess fields only)."""
+    return (board.pawns, board.knights, board.bishops, board.rooks,
+            board.queens, board.kings, board.occupied_co[chess.WHITE],
+            board.turn, board.castling_rights, board.ep_square)
+
+
+def _memoized(evaluate):
+    """Per-turn eval cache. The anytime loop re-scores round 1's (world, move)
+    pairs in round 2, and the shortlist/fallback overlap both — identical
+    positions should pay for one eval, not four."""
+    cache = {}
+
+    def wrapped(board, side):
+        key = (_board_key(board), side)
+        value = cache.get(key)
+        if value is None:
+            value = evaluate(board, side)
+            cache[key] = value
+        return value
+
+    return wrapped
+
+
+def move_risk(worlds, legal_moves, side, log_weights=None, epsilon_veto=0.5,
+              max_worlds=192, rng=None, deadline=None, now=time.monotonic):
+    """King-loss mass for EVERY legal move over an epsilon_veto-weighted world
+    sample — the risk-filter-first veto (NOTES.md §2/§3 + arena loss analysis:
+    the old veto looked at 8 of up to 100k boards).
+
+    Returns (mass, info): mass[i] = share of sampled-world weight in which
+    legal_moves[i] leaves our king capturable. Seam for P2's exact full-S C++
+    sweep: replace this function, keep the signature.
+    """
+    n = len(worlds)
+    if n == 0:
+        return np.zeros(len(legal_moves)), {'risk_worlds': 0}
+    if log_weights is not None:
+        wv = veto_weights(log_weights, epsilon_veto)
+    else:
+        wv = np.full(n, 1.0 / n)
+    if n > max_worlds and rng is not None:
+        tail = rng.choice(np.arange(1, n), size=max_worlds - 1, replace=False,
+                          p=wv[1:] / wv[1:].sum())
+        indices = [0] + [int(i) for i in tail]  # index 0 = danger world
+    else:
+        indices = list(range(n))
+
+    flags = np.zeros((len(legal_moves), len(indices)))
+    used = []
+    for column, wi in enumerate(indices):
+        if deadline is not None and now() >= deadline:
+            break
+        board = worlds[wi].copy(stack=False)
+        for row, move in enumerate(legal_moves):
+            if not board.is_pseudo_legal(move):
+                continue
+            board.push(move)
+            king = board.king(side)
+            if king is None or board.is_attacked_by(not side, king):
+                flags[row, column] = 1.0
+            board.pop()
+        used.append(column)
+
+    if not used:
+        return np.zeros(len(legal_moves)), {'risk_worlds': 0}
+    weights = wv[np.array(indices)[used]]
+    weights = weights / weights.sum()
+    mass = flags[:, used] @ weights
+    return mass, {'risk_worlds': len(used)}
 
 
 def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
@@ -91,12 +163,24 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
     return value
 
 
-def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng):
-    """Proposal step 2: the always-ready safe move. A handful of uniform
-    worlds x every legal move x eval-after-their-best-reply, with the veto."""
-    picked = worlds if len(worlds) <= cfg.fallback_worlds else \
-        [worlds[int(i)] for i in rng.choice(len(worlds), size=cfg.fallback_worlds,
-                                            replace=False)]
+def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
+                  log_weights=None):
+    """Proposal step 2: the always-ready safe move. A handful of worlds x
+    every candidate move x eval-after-their-best-reply, with the veto.
+
+    Callers pass the RISK-FILTERED move set, so the fallback can no longer
+    pick a move the full-S risk sweep rejected (arena loss analysis: 'the
+    fallback ignores the danger board'). With weights, prefer the most
+    plausible worlds (index 0, the danger world, is always kept)."""
+    if len(worlds) <= cfg.fallback_worlds:
+        picked = list(worlds)
+    elif log_weights is not None:
+        order = np.argsort(-np.asarray(log_weights[1:])) + 1
+        picked = [worlds[0]] + [worlds[int(i)] for i in order[:cfg.fallback_worlds - 1]]
+    else:
+        picked = [worlds[int(i)] for i in rng.choice(len(worlds),
+                                                     size=cfg.fallback_worlds,
+                                                     replace=False)]
     values = np.zeros((len(legal_moves), len(picked)))
     for wi, world in enumerate(picked):
         for mi, move in enumerate(legal_moves):
@@ -113,13 +197,16 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng):
 
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
               predictor=None, state=None, danger_index=None,
-              eval_config=None, belief_source=None, now=time.monotonic):
+              eval_config=None, belief_source=None, now=time.monotonic,
+              log_weights=None):
     """Run one turn. Returns (uci, diagnostics). Never raises for lack of time.
 
-    worlds: candidate world boards (the tracker's enumerated set, or the stub's
+    worlds: candidate world boards (the tracker's scored slice, or the stub's
     single reconstruction). legal_moves: the EXACT legal set from the
     observation tracker — worlds are for scoring, never for legality.
-    `now` is injectable for the anytime tests.
+    log_weights: belief-model scores aligned with `worlds` (bot/beliefs.py);
+    they drive selection, aggregation, the fallback's world picks, and the
+    risk filter. `now` is injectable for the anytime tests.
     """
     if cfg.own_worlds != 'tracker':
         raise NotImplementedError(
@@ -128,11 +215,29 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     deadline = now() + budget_s
     evals = eval_config or get_eval_config(cfg.eval_mode)
     evals['new_turn']()
+    evals = dict(evals, reply=_memoized(evals['reply']),
+                 truth=_memoized(evals['truth']))
     source = belief_source or get_belief_source(cfg, predictor=predictor)
 
-    fallback = pimc_fallback(worlds, legal_moves, side, cfg, evals['truth'], rng)
+    # Risk-filter-first: king-loss mass for EVERY legal move over a weighted
+    # world sample. Everything downstream — fallback, shortlist, rounds —
+    # only ever considers moves at/near the minimum risk (or under delta).
+    risk_mass, risk_info = move_risk(worlds, legal_moves, side,
+                                     log_weights=log_weights,
+                                     epsilon_veto=cfg.epsilon_veto, rng=rng,
+                                     deadline=deadline, now=now)
+    floor = float(risk_mass.min()) if len(risk_mass) else 0.0
+    allowed_mask = risk_mass <= max(floor + 1e-9, cfg.veto_delta)
+    allowed = [mv for mv, ok in zip(legal_moves, allowed_mask) if ok]
+    if not allowed:
+        allowed = list(legal_moves)
+
+    fallback = pimc_fallback(worlds, allowed, side, cfg, evals['truth'], rng,
+                             log_weights=log_weights)
     incumbent = fallback
-    diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': []}
+    diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
+            'risk': {'floor': floor, 'allowed': len(allowed),
+                     'legal': len(legal_moves), **risk_info}}
 
     for k, m in cfg.widening:
         if now() >= deadline:
@@ -140,14 +245,14 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
         indices, agg_weights, sample_diag = sample_worlds(
             worlds, k, rng, predictor=predictor, state=state,
             epsilon=cfg.epsilon, mode=cfg.selection_mode,
-            danger_index=danger_index)
+            danger_index=danger_index, log_weights=log_weights)
         picked = [worlds[i] for i in indices]
 
-        if m is None or m >= len(legal_moves):
-            candidates, slots = list(legal_moves), None
+        if m is None or m >= len(allowed):
+            candidates, slots = list(allowed), None
         else:
             candidates, short_diag = build_shortlist(
-                picked[0], side, legal_moves, evals['reply'], m)
+                picked[0], side, allowed, evals['reply'], m)
             slots = short_diag['slots']
         if not candidates:
             break
@@ -169,6 +274,13 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
                                    veto_threshold=cfg.veto_delta)
+        if choice_diag['all_vetoed'] and len(candidates) < len(allowed):
+            # Every candidate died on the sampled worlds while unexamined
+            # risk-filtered moves exist: don't adopt this round; the next
+            # (wider) round sees every allowed move.
+            diag['rounds'].append({'k': len(picked), 'm': len(candidates),
+                                   'move': None, 'rejected': 'all_vetoed'})
+            continue
         incumbent = move
         diag['completed_rounds'] += 1
         diag['rounds'].append({
