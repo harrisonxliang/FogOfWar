@@ -236,13 +236,17 @@ log w(x) = Σ_hidden log p(piece on square). One ONNX batch scores the candidate
   blunders (Bxf6 for a pawn, Ng5 left hanging to a capture-inferred f6 piece) —
   suspect the hard delta filter also EXCLUDES good moves with small spurious risk
   mass, leaving passive residue for the value function (a4/h4/Nb1 shuffling).
-  PLANNED FIX (not yet implemented): replace the hard delta filter with risk as a
-  VALUE PENALTY — final score = V_agg - mass x SCALE (~20k cp, so 1.5% death risk
-  ~ a minor piece), mass from the 192-world risk sample (far better coverage than
-  the K-value sample); keep only a loose absolute filter (mass > ~25%). Verify
-  first with a replay-debug harness that re-runs our side of the two replays
-  through the real planner and prints risk mass + value ranking at the fatal plies
-  (frame 36 game 2, frame 51 game 1). Then local games, then push.
+  RESOLVED (Dec 1, replay-verified via bot/replay_debug.py): risk is now a value
+  penalty (mass x 20k cp, risk_cap=0.25 absolute filter only) — game 1 ply 51 now
+  plays e8f7 instead of c6e7. Forensics EXONERATED game 2 ply 18 (knight already
+  trapped; per-world min-reply table) and pinned game 2 on SEARCH DEPTH: ply 32
+  f2f3 walked into a forced 4-ply loss with |S|=1 — perfect information, pure
+  depth failure. Plies 18/32/36 of zhgf2qgt + ply 51 of vclbq6fj are the C++
+  search engine's acceptance tests (P2). Also added: threat_overhang (min-masking
+  fix — additional en-prise pieces beyond the biggest charged at 0.5x), lam=0.2
+  worst-world tilt + epsilon 0.3 (model miscalibration guards). Open question for
+  the eval sweep: risk_penalty scale {10k, 20k, 40k} and lam {0.1, 0.2, 0.3} on
+  real replays once X1 runs.
 - **Planner status (Nov 26): BUILT** — `bot/` package (planner, shortlist, belief
   sources, configs, stub tracker, protocol entry, local match runner). Method A plays
   full protocol games: 4–0 vs baseline.py, 2–0 vs uniform_random at 60+1, both colors,

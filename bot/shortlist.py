@@ -28,7 +28,7 @@ import chess
 
 from referee import fow_moves
 from tracker.fastvision import board_vision
-from boardeval.evaluator import PIECE_VALUES, terminal_score
+from boardeval.evaluator import PIECE_VALUES, terminal_score, threat_overhang
 
 CAPTURE_SLOTS = 4  # at most this many capture moves force-included, by victim value
 
@@ -51,7 +51,11 @@ def eval_after_best_reply(x2, evaluate, side):
         x2.pop()
         if best is None or value < best:
             best = value
-    return best if best is not None else evaluate(x2, side)
+    if best is None:
+        return evaluate(x2, side)
+    # Min-masking fix: the min charges their best capture; everything ELSE
+    # hanging at x2 is charged here (evaluator.threat_overhang docstring).
+    return best - threat_overhang(x2, side)
 
 
 def _seen_key_pieces(board, side, enemy_mask):
@@ -61,11 +65,13 @@ def _seen_key_pieces(board, side, enemy_mask):
     return (key_bb & enemy_mask).bit_count()
 
 
-def build_shortlist(world, side, legal_moves, reply_eval, m):
+def build_shortlist(world, side, legal_moves, reply_eval, m, penalties=None):
     """Returns (moves, diag): the deduped candidate list and which move won
     each slot. `legal_moves` must be the EXACT legal set (from the observation
     tracker) — the world is only used for scoring and views. Views come from
     tracker.fastvision bitmasks (~14 us vs ~400 us for observation strings).
+    `penalties` (move -> cp): the planner's risk penalties, applied to the
+    cheap score so a risky-but-shiny move can't crowd out safe-good ones.
     """
     seen_before = _seen_key_pieces(world, side, board_vision(world, not side))
     visible_before = board_vision(world, side).bit_count()
@@ -79,7 +85,8 @@ def build_shortlist(world, side, legal_moves, reply_eval, m):
             continue
         victim = world.piece_at(move.to_square)
         world.push(move)
-        cheap[move] = eval_after_best_reply(world, reply_eval, side)
+        cheap[move] = eval_after_best_reply(world, reply_eval, side) \
+            - (penalties.get(move, 0.0) if penalties else 0.0)
         hide_gain = seen_before - _seen_key_pieces(world, side,
                                                    board_vision(world, not side))
         scout_gain = board_vision(world, side).bit_count() - visible_before

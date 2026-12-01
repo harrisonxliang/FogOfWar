@@ -33,7 +33,7 @@ import chess
 
 from referee import fow_moves
 from boardeval.decide import choose
-from boardeval.evaluator import get_eval_config, terminal_score
+from boardeval.evaluator import get_eval_config, terminal_score, threat_overhang
 from boardeval.reply import mix_with_clairvoyant, rank_moves, to_distribution
 from boardeval.weighting import sample_worlds, veto_weights
 from bot.belief_sources import get_belief_source
@@ -65,7 +65,7 @@ def _memoized(evaluate):
 
 
 def move_risk(worlds, legal_moves, side, log_weights=None, epsilon_veto=0.5,
-              max_worlds=192, rng=None, deadline=None, now=time.monotonic):
+              max_worlds=256, rng=None, deadline=None, now=time.monotonic):
     """King-loss mass for EVERY legal move over an epsilon_veto-weighted world
     sample — the risk-filter-first veto (NOTES.md §2/§3 + arena loss analysis:
     the old veto looked at 8 of up to 100k boards).
@@ -151,7 +151,8 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
         clair = rank_moves(x2, reply_eval, not side)
         p = mix_with_clairvoyant(p, clair, cfg.beta)
 
-    # Settle on the true board.
+    # Settle on the true board; charge the threats their one reply can't
+    # spend (min-masking fix, evaluator.threat_overhang docstring).
     value = 0.0
     for reply in replies:
         prob = p.get(reply.uci(), 0.0)
@@ -160,18 +161,18 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng):
         x2.push(reply)
         value += prob * truth_eval(x2, side)
         x2.pop()
-    return value
+    return value - threat_overhang(x2, side)
 
 
 def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
-                  log_weights=None):
+                  log_weights=None, penalties=None):
     """Proposal step 2: the always-ready safe move. A handful of worlds x
-    every candidate move x eval-after-their-best-reply, with the veto.
+    every candidate move x eval-after-their-best-reply, with the risk penalty.
 
-    Callers pass the RISK-FILTERED move set, so the fallback can no longer
-    pick a move the full-S risk sweep rejected (arena loss analysis: 'the
-    fallback ignores the danger board'). With weights, prefer the most
-    plausible worlds (index 0, the danger world, is always kept)."""
+    Callers pass the risk-capped move set and per-move penalties, so the
+    fallback trades survival against material exactly like the full rounds
+    (arena loss analysis: 'the fallback ignores the danger board'). With
+    weights, prefer the most plausible worlds (index 0 = danger world)."""
     if len(worlds) <= cfg.fallback_worlds:
         picked = list(worlds)
     elif log_weights is not None:
@@ -190,8 +191,11 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
                 continue
             x2.push(move)
             values[mi, wi] = eval_after_best_reply(x2, truth_eval, side)
+    if penalties is not None:
+        values -= np.array([penalties.get(mv, 0.0)
+                            for mv in legal_moves])[:, None]
     move, _ = choose([mv.uci() for mv in legal_moves], values,
-                     lam=cfg.lam, veto_threshold=cfg.veto_delta)
+                     lam=cfg.lam, veto_threshold=cfg.risk_cap)
     return move
 
 
@@ -219,21 +223,26 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                  truth=_memoized(evals['truth']))
     source = belief_source or get_belief_source(cfg, predictor=predictor)
 
-    # Risk-filter-first: king-loss mass for EVERY legal move over a weighted
-    # world sample. Everything downstream — fallback, shortlist, rounds —
-    # only ever considers moves at/near the minimum risk (or under delta).
+    # Risk first: king-loss mass for EVERY legal move over a weighted world
+    # sample. Post-mortem Dec 1: mass is a VALUE PENALTY (a 2% death chance
+    # costs mass x risk_penalty = 400 cp), not a hard filter — the old delta
+    # filter both admitted the fog-queen mass that killed us AND banned good
+    # moves over spurious slivers. Only clearly-suicidal moves (> risk_cap)
+    # are excluded outright, unless everything is (then keep the least bad).
     risk_mass, risk_info = move_risk(worlds, legal_moves, side,
                                      log_weights=log_weights,
                                      epsilon_veto=cfg.epsilon_veto, rng=rng,
                                      deadline=deadline, now=now)
     floor = float(risk_mass.min()) if len(risk_mass) else 0.0
-    allowed_mask = risk_mass <= max(floor + 1e-9, cfg.veto_delta)
+    allowed_mask = risk_mass <= max(floor + 1e-9, cfg.risk_cap)
     allowed = [mv for mv, ok in zip(legal_moves, allowed_mask) if ok]
     if not allowed:
         allowed = list(legal_moves)
+    penalties = {mv: float(m) * cfg.risk_penalty
+                 for mv, m in zip(legal_moves, risk_mass)}
 
     fallback = pimc_fallback(worlds, allowed, side, cfg, evals['truth'], rng,
-                             log_weights=log_weights)
+                             log_weights=log_weights, penalties=penalties)
     incumbent = fallback
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
             'risk': {'floor': floor, 'allowed': len(allowed),
@@ -252,7 +261,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             candidates, slots = list(allowed), None
         else:
             candidates, short_diag = build_shortlist(
-                picked[0], side, allowed, evals['reply'], m)
+                picked[0], side, allowed, evals['reply'], m,
+                penalties=penalties)
             slots = short_diag['slots']
         if not candidates:
             break
@@ -265,7 +275,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                     aborted = True
                     break
                 values[mi, wi] = score_pair(world, move, side, cfg, source,
-                                            evals['reply'], evals['truth'], rng)
+                                            evals['reply'], evals['truth'],
+                                            rng) - penalties[move]
             if aborted:
                 break
         if aborted:
@@ -273,7 +284,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
 
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
-                                   veto_threshold=cfg.veto_delta)
+                                   veto_threshold=cfg.risk_cap)
         if choice_diag['all_vetoed'] and len(candidates) < len(allowed):
             # Every candidate died on the sampled worlds while unexamined
             # risk-filtered moves exist: don't adopt this round; the next

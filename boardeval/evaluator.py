@@ -137,6 +137,51 @@ def material_eval(board: chess.Board, side: chess.Color, fog: bool = False) -> f
     return score
 
 
+# --- Threat accumulation (the min-masking fix, arena post-mortem Dec 1) ----
+# A 1-ply min-over-replies charges only the single BIGGEST threat: the
+# opponent spends their one reply on it, so any ADDITIONAL hanging piece is
+# invisible to the min (observed: the bot shuffled pieces while its g5 knight
+# hung, because a larger phantom threat dominated every min — value spread 9cp
+# across all 24 moves). threat_overhang(x2, side) is charged by the CALLERS of
+# the min (shortlist.eval_after_best_reply, planner.score_pair) at the
+# position where the opponent is to move: en-prise value beyond the largest,
+# at a discount (they cannot take everything at once, but they will over the
+# next moves; we get one move to save one piece). N/B/R/Q only — pawn
+# skirmishes are the min's job.
+THREAT_DISCOUNT = 0.5
+_THREAT_TYPES = (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
+
+
+def _en_prise(board, color):
+    """Values of color's N/B/R/Q that are attacked and inadequately defended
+    (undefended, or the cheapest attacker is worth less than the piece)."""
+    hanging = []
+    for piece_type in _THREAT_TYPES:
+        value = PIECE_VALUES[piece_type]
+        bb = int(board.pieces_mask(piece_type, color))
+        while bb:
+            lsb = bb & -bb
+            square = lsb.bit_length() - 1
+            bb ^= lsb
+            attackers = board.attackers_mask(not color, square)
+            if not attackers:
+                continue
+            cheapest = min(PIECE_VALUES[board.piece_type_at(sq)]
+                           for sq in chess.scan_forward(attackers))
+            if cheapest < value or not board.attackers_mask(color, square):
+                hanging.append(value)
+    return hanging
+
+
+def threat_overhang(board: chess.Board, side: chess.Color) -> float:
+    """Centipawns of side's en-prise material BEYOND the largest piece, at a
+    discount. Subtract from a min-over-replies score of this position."""
+    hanging = _en_prise(board, side)
+    if len(hanging) <= 1:
+        return 0.0
+    return THREAT_DISCOUNT * (sum(hanging) - max(hanging))
+
+
 def tanh_eval(board: chess.Board, side: chess.Color, scale: float = 600.0,
               fog: bool = True) -> float:
     """Normalized [-1, 1] evaluator per the proposal: +-1 on king capture,

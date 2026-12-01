@@ -26,10 +26,23 @@ class PlannerConfig:
     tau: float = 150.0              # reply softmax temperature (cp scale)
     beta: float = 0.0               # clairvoyant-reply mix; 1.0 = method A's opponent
     floor: float = 0.02             # reply-distribution smoothing floor
-    lam: float = 0.0                # danger tilt in aggregation
-    veto_delta: float = 0.02        # tolerated king-loss mass (risk filter + veto);
-                                    # 0 forbade 1%-risk moves even to save a queen
-    epsilon: float = 0.25           # sampling epsilon-mix (weighting)
+    lam: float = 0.2                # danger tilt: 0.8*mean + 0.2*worst-world.
+                                    # Post-mortem ply 18: the belief model put
+                                    # most weight on knight-recapture worlds
+                                    # (no threat), truth was a pawn recapture
+                                    # (knight hangs) — the tilt makes the
+                                    # worst consistent world count even when
+                                    # the model calls it unlikely.
+    # Risk model (post-mortem Dec 1): king-loss mass is a VALUE PENALTY, not a
+    # hard filter — a 2% death chance costs 400 cp, so survival trades off
+    # against material instead of silently passing (old delta=0.02 admitted
+    # the exact fog-queen mass that killed us) or banning good moves.
+    risk_penalty: float = 20_000.0  # cp per unit king-loss mass
+    risk_cap: float = 0.25          # absolute filter: only moves >25% mass excluded
+    veto_delta: float = 0.02        # legacy sample-level veto (superseded by the above)
+    epsilon: float = 0.3            # sampling epsilon-mix; raised 0.25 -> 0.3
+                                    # (model trained on self-play is miscalibrated
+                                    # vs real opponents — fatten the uniform floor)
     epsilon_veto: float = 0.5       # conservative veto epsilon (risk filter)
     selection_mode: str = 'weighted-sample'  # | 'top-k' | 'uniform'
     eval_mode: str = 'handcrafted'  # | 'sf-hybrid' | 'sf-full' (gates in NOTES §1)
