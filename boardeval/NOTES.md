@@ -222,6 +222,27 @@ log w(x) = Σ_hidden log p(piece on square). One ONNX batch scores the candidate
   ε_veto-weighted world sample before anything else runs, and the fallback/rounds
   only ever see minimum-risk moves (δ=2%). P2 seam: exact full-S per-move danger
   flags in C++ replace `move_risk` when they land.
+- **v2 rated-loss post-mortem (Dec 1, games vclbq6fj + zhgf2qgt vs 441A, lost both):**
+  Both deaths are the same shape: a known-by-capture-inference enemy piece slid into
+  fog, the killing world was guaranteed in S (tracker exact), and we played a move
+  leaving the king capturable through a square WE vacated (game 2: own f2f3 opened
+  g3-queen's diagonal to e1, played h4h5; game 1: rook g6->g8 in fog, played c6e7,
+  Rxe8 through empty f8). DIAGNOSIS (to verify by replay harness): veto_delta=0.02
+  admits any move whose weighted king-loss mass is <=2% over floor; a piece loose in
+  fog puts the true killing world at ~1-2% weighted mass (belief model trained on
+  self-play likely down-weights real opponents' aggression), so the hard filter
+  passes the move AND the K=8-32 value sample almost never contains the 2% world —
+  low-probability-but-fatal worlds slip both nets. Game 2 also shows material
+  blunders (Bxf6 for a pawn, Ng5 left hanging to a capture-inferred f6 piece) —
+  suspect the hard delta filter also EXCLUDES good moves with small spurious risk
+  mass, leaving passive residue for the value function (a4/h4/Nb1 shuffling).
+  PLANNED FIX (not yet implemented): replace the hard delta filter with risk as a
+  VALUE PENALTY — final score = V_agg - mass x SCALE (~20k cp, so 1.5% death risk
+  ~ a minor piece), mass from the 192-world risk sample (far better coverage than
+  the K-value sample); keep only a loose absolute filter (mass > ~25%). Verify
+  first with a replay-debug harness that re-runs our side of the two replays
+  through the real planner and prints risk mass + value ranking at the fatal plies
+  (frame 36 game 2, frame 51 game 1). Then local games, then push.
 - **Planner status (Nov 26): BUILT** — `bot/` package (planner, shortlist, belief
   sources, configs, stub tracker, protocol entry, local match runner). Method A plays
   full protocol games: 4–0 vs baseline.py, 2–0 vs uniform_random at 60+1, both colors,
