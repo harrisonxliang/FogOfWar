@@ -292,9 +292,22 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                      deadline=deadline, now=now)
     floor = float(risk_mass.min()) if len(risk_mass) else 0.0
     allowed_mask = risk_mass <= max(floor + 1e-9, cfg.risk_cap)
+    if len(risk_mass):
+        # Rank floor: the 3 least-risky moves are ALWAYS candidates. Arena
+        # logs (Dec 2) showed the cap narrowing to allowed=1 under
+        # phantom-heavy fog — forced king shuffles, repetition drift in
+        # playable positions. The value penalty still makes risk pay rent.
+        for i in np.argsort(risk_mass)[:3]:
+            allowed_mask[int(i)] = True
     allowed = [mv for mv, ok in zip(legal_moves, allowed_mask) if ok]
     if not allowed:
         allowed = list(legal_moves)
+    if len(legal_moves) == 1:
+        # Only-move: don't burn clock proving it.
+        return legal_moves[0].uci(), {
+            'fallback': legal_moves[0].uci(), 'completed_rounds': 0,
+            'rounds': [], 'cpp': searcher is not None,
+            'risk': {'floor': floor, 'allowed': 1, 'legal': 1, **risk_info}}
     penalties = {mv: float(m) * cfg.risk_penalty
                  for mv, m in zip(legal_moves, risk_mass)}
     if extra_penalties:
@@ -370,40 +383,53 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                       for name, mv in (slots or {}).items()} if slots else None,
         })
 
-    # Depth-2 re-search on the leaders (configs.deep_topk docstring). Same
-    # incumbent rules: only a COMPLETED deep round replaces the move.
+    # Iterative deepening on the leaders: top-5 at d5, then top-3 at d6, then
+    # top-2 at d7 (cfg.deep_schedule), re-ranking between stages. Same
+    # incumbent rules: only a COMPLETED stage replaces the move, so a timeout
+    # at any point leaves the previous stage's answer standing. Without the
+    # C++ kernel, one Python depth-2 stage (the pre-kernel behavior).
     if (cfg.deep_topk > 0 and diag['completed_rounds'] > 0
             and now() < deadline):
         candidates, values, agg_weights, picked = last_round
         order = np.argsort(-(np.asarray(values) @ agg_weights))
-        deep = [candidates[int(i)] for i in order[:cfg.deep_topk]]
-        deep_values = np.zeros((len(deep), len(picked)))
-        aborted = False
-        for wi, world in enumerate(picked):
-            for mi, move in enumerate(deep):
-                if now() >= deadline:
-                    aborted = True
-                    break
-                if searcher is not None:
-                    x2 = world.copy(stack=False)
-                    if world.is_pseudo_legal(move):
-                        x2.push(move)
-                        value = searcher(x2, side, cfg.search_depth + 1)
+        ranked = [candidates[int(i)] for i in order]
+        schedule = (cfg.deep_schedule if searcher is not None
+                    else ((cfg.deep_topk, 0),))
+        for topk, depth in schedule:
+            if now() >= deadline or not ranked:
+                break
+            deep = ranked[:topk]
+            deep_values = np.zeros((len(deep), len(picked)))
+            aborted = False
+            for wi, world in enumerate(picked):
+                for mi, move in enumerate(deep):
+                    if now() >= deadline:
+                        aborted = True
+                        break
+                    if searcher is not None:
+                        x2 = world.copy(stack=False)
+                        if world.is_pseudo_legal(move):
+                            x2.push(move)
+                            value = searcher(x2, side, depth)
+                        else:
+                            value = 0.0
                     else:
-                        value = 0.0
-                else:
-                    value = score_pair_depth2(world, move, side, evals['truth'])
-                deep_values[mi, wi] = value - penalties[move]
+                        value = score_pair_depth2(world, move, side,
+                                                  evals['truth'])
+                    deep_values[mi, wi] = value - penalties[move]
+                if aborted:
+                    break
             if aborted:
                 break
-        if not aborted:
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=agg_weights, lam=cfg.lam,
                                        veto_threshold=cfg.risk_cap)
             incumbent = move
             diag['completed_rounds'] += 1
-            diag['rounds'].append({'depth': 2, 'k': len(picked),
+            diag['rounds'].append({'deep': depth, 'k': len(picked),
                                    'm': len(deep), 'move': move,
                                    'vetoed': choice_diag['vetoed']})
+            reorder = np.argsort(-(deep_values @ agg_weights))
+            ranked = [deep[int(i)] for i in reorder]
 
     return incumbent, diag

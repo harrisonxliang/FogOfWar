@@ -140,9 +140,10 @@ def test_full_rounds_and_determinism():
                             np.random.default_rng(7))
     uci2, diag2 = plan_move([world], legal, chess.WHITE, cfg, 30.0,
                             np.random.default_rng(7))
-    expected = len(cfg.widening) + (1 if cfg.deep_topk > 0 else 0)
-    assert diag1['completed_rounds'] == expected, 'widening rounds + deep round'
-    assert diag1['rounds'][-1].get('depth') == 2, 'deep round runs last'
+    assert diag1['completed_rounds'] >= len(cfg.widening) + 1, \
+        'all widening rounds + at least one deepening stage'
+    assert 'deep' in diag1['rounds'][-1] or diag1['rounds'][-1].get('depth') == 2, \
+        'a deepening stage runs last'
     assert uci1 == uci2, 'same seed -> same move'
     assert uci1 in {mv.uci() for mv in legal}
     print('ok: all rounds complete; deterministic under a fixed seed')
@@ -198,12 +199,14 @@ def test_move_risk_and_filter():
                           log_weights=np.array([-20.0, 0.0]), epsilon_veto=0.5)
     by_w = {mv.uci(): m for mv, m in zip(legal, mass_w)}
     assert 0.0 < by_w['a1b1'] < 0.5, 'floor keeps danger visible, weight shrinks it'
-    # End to end: the planner must only ever play the min-risk move.
+    # End to end: the planner must only ever play the min-risk move. With the
+    # rank floor (Dec 2) all three moves stay CANDIDATES — the risk penalty,
+    # not a hard exclusion, is what keeps the b-file moves from winning.
     uci, diag = plan_move(worlds, legal, chess.WHITE, METHODS['A'], 5.0,
                           np.random.default_rng(0))
     assert uci == 'a1a2'
-    assert diag['risk']['allowed'] == 1 and diag['risk']['legal'] == 3
-    print('ok: risk filter (mass, weighting floor, filter-first planning)')
+    assert diag['risk']['allowed'] == 3 and diag['risk']['legal'] == 3
+    print('ok: risk filter (mass, weighting floor, penalty-first planning)')
 
 
 def test_sample_worlds_precomputed_log_weights():

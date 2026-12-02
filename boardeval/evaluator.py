@@ -33,6 +33,11 @@ PIECE_VALUES = {chess.PAWN: 100, chess.KNIGHT: 300, chess.BISHOP: 310,
                 chess.ROOK: 500, chess.QUEEN: 900, chess.KING: 0}
 # Pawn advancement bonus by rank from the pawn owner's perspective.
 PAWN_RANK_BONUS = [0, 0, 2, 5, 10, 20, 40, 0]
+# Development terms (v4, Dec 2): mirrored EXACTLY in the C++ kernel's s_eval
+# (tracker/cpp/fowtrack.cpp) — bot/test_cpp_search.py proves the equality.
+CENTER_SQUARES = frozenset((chess.D4, chess.E4, chess.D5, chess.E5))
+CENTER_PAWN_BONUS = 14
+UNDEVELOPED_PENALTY = 18
 
 # Minor-piece centralization (tiny PST): bonus by Chebyshev ring from center.
 _RING_BONUS = (12, 8, 4, 0)  # center 2x2, next ring, next, rim
@@ -112,8 +117,15 @@ def material_eval(board: chess.Board, side: chess.Color, fog: bool = False) -> f
         if piece.piece_type == chess.PAWN:
             rank = chess.square_rank(square)
             value += PAWN_RANK_BONUS[rank if piece.color else 7 - rank]
+            if square in CENTER_SQUARES:
+                value += CENTER_PAWN_BONUS
         elif piece.piece_type in (chess.KNIGHT, chess.BISHOP):
             value += CENTRALITY[square]
+            if chess.square_rank(square) == (0 if piece.color else 7):
+                # Development: arena v3 (Dec 2) reached middlegames with
+                # minors at home behind a2a4/h2h4 drift — 1700-pool bots
+                # develop and punish that before tactics matter.
+                value -= UNDEVELOPED_PENALTY
         score += value if piece.color == side else -value
     # Light king safety: shelter pawns in front of the king.
     for color, sign in ((side, 1), (not side, -1)):

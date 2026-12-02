@@ -59,10 +59,16 @@ class PlannerConfig:
     # C++ search kernel (Dec 2): when the compiled tracker DLL includes
     # ft_search, V(world, move) on the beta=1 path comes from alpha-beta at
     # search_depth with FoW quiescence (no stand-pat while the mover's king is
-    # attacked), and the deep round runs search_depth+1 on the top-5. DLL
-    # missing/old -> Python 1-ply + depth-2 paths, unchanged (fail-open).
+    # attacked). DLL missing/old -> Python paths, unchanged (fail-open).
+    #
+    # Depth profile (v4, after the arena showed rounds=1 at depth 4): the
+    # widening rounds run depth 3 (~0.4 ms/call locally, so full-width rounds
+    # ALWAYS complete even on the slower arena box), and the clock goes into
+    # deep_schedule instead: iterative deepening (topk, depth) stages over the
+    # leaders with re-ranking between stages. Anytime at every boundary.
     use_cpp_search: bool = True
-    search_depth: int = 4           # bench: d4 ~2 ms/call, d5 (deep round) ~17 ms
+    search_depth: int = 3
+    deep_schedule: tuple = ((5, 5), (3, 6), (2, 7))
     fallback_worlds: int = 3        # worlds for the always-ready PIMC floor
 
 

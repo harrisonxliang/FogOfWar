@@ -103,7 +103,8 @@ def main():
     print('ready', flush=True)
 
     tracker_seconds = 0.0  # spent on observations since our last move
-    last_uci = None  # our previous move, for the reversal discourager
+    recent_ucis = []  # our last few moves, for the oscillation discourager
+    our_move_count = 0
     for raw in sys.stdin:
         line = raw.strip()
         if len(line) == 64 and set(line) <= OBSERVATION_CHARACTERS:
@@ -140,18 +141,26 @@ def main():
                       file=sys.stderr, flush=True)
                 worlds, log_weights = tracker.worlds(), None
         budget = max(0.1, budget_for(remaining, increment) - tracker_seconds)
-        # Reversal discourager: undoing our previous move costs 60 cp —
-        # observed oscillation (f3<->g1, king shuffles) wastes tempi in FoW,
-        # where every quiet ply gifts the opponent information and time.
+        if our_move_count < 5:
+            # Opening cap: arena logs showed 10-13 s burned per move on plies
+            # 1-10 (tiny |S|, nothing at stake), leaving rounds=1 through the
+            # middlegame where games are decided. Save it for later.
+            budget = min(budget, 3.0)
+        # Oscillation discourager: undoing any of our last 4 moves costs
+        # 80/40/27/20 cp — the arena showed 2-cycles sailing past a
+        # last-move-only penalty (king dances, piece shuffles burning tempi).
         extra = {}
-        if last_uci and len(last_uci) >= 4:
-            reverse = last_uci[2:4] + last_uci[:2]
-            extra = {mv: 60.0 for mv in legal if mv.uci()[:4] == reverse}
+        for age, prior in enumerate(reversed(recent_ucis)):
+            reverse = prior[2:4] + prior[:2]
+            for mv in legal:
+                if mv.uci()[:4] == reverse:
+                    extra[mv] = max(extra.get(mv, 0.0), 80.0 / (age + 1))
         uci, diag = plan_move(
             worlds, legal, side, cfg, budget, rng,
             danger_index=0 if tracker.danger() else None,
             log_weights=log_weights, extra_penalties=extra)
-        last_uci = uci
+        recent_ucis = (recent_ucis + [uci])[-4:]
+        our_move_count += 1
         tracker.record_move(chess.Move.from_uci(uci))
         if hasattr(tracker, 'time_budget'):
             tracker.time_budget = tracker_budget(remaining)

@@ -544,6 +544,10 @@ const double S_WIN = 100000.0;
 const double S_PIECE[6] = {100, 300, 310, 500, 900, 0};
 const double S_PAWN_RANK[8] = {0, 0, 2, 5, 10, 20, 40, 0};
 const double S_RING[4] = {12, 8, 4, 0};  // centrality for N/B, center ring out
+// Development terms — mirror boardeval.evaluator CENTER_PAWN_BONUS /
+// UNDEVELOPED_PENALTY exactly (differential-tested).
+const u64 S_CENTER = bit(27) | bit(28) | bit(35) | bit(36);  // d4 e4 d5 e5
+const double S_CENTER_PAWN = 14, S_UNDEVELOPED = 18;
 const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8;
 const int S_QDEPTH = 12;  // quiescence safety cap
 
@@ -577,14 +581,17 @@ double s_eval(const World& w, int side, bool fog) {
         for (u64 b = w.bb[PAWN] & own; b; b &= b - 1) {
             int s = lsb(b);
             int r = c == WHITE ? rank_of(s) : 7 - rank_of(s);
-            score += sign * (S_PIECE[PAWN] + S_PAWN_RANK[r]);
+            score += sign * (S_PIECE[PAWN] + S_PAWN_RANK[r]
+                             + ((S_CENTER >> s) & 1 ? S_CENTER_PAWN : 0.0));
         }
         for (int pt : {KNIGHT, BISHOP}) {
             for (u64 b = w.bb[pt] & own; b; b &= b - 1) {
                 int s = lsb(b);
                 int ring = std::max(std::abs(2 * file_of(s) - 7),
                                     std::abs(2 * rank_of(s) - 7));  // 1,3,5,7
-                score += sign * (S_PIECE[pt] + S_RING[(ring - 1) / 2]);
+                score += sign * (S_PIECE[pt] + S_RING[(ring - 1) / 2]
+                                 - (rank_of(s) == (c == WHITE ? 0 : 7)
+                                    ? S_UNDEVELOPED : 0.0));
             }
         }
         score += sign * (S_PIECE[ROOK] * popcnt(w.bb[ROOK] & own)
