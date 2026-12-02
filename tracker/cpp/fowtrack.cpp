@@ -749,7 +749,23 @@ double s_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int 
     }
     s_order_captures_first(w, mv);
     double best = evade ? (maximizing ? -1e18 : 1e18) : stand;
+    // Delta pruning (Dec 3): in a non-evade node, a capture that cannot drag
+    // the stand-pat score to the far side of the window even granting the
+    // victim's full value + a margin cannot change best — skip it. Sound
+    // because captures are ordered high-victim first, so once one is futile all
+    // remaining (lower-victim) ones are too -> break. NEVER prune a king
+    // capture (±WIN) or an evasion node. Margin = a pawn of slack for the
+    // positional terms the stand-pat eval carries.
+    const double DELTA_MARGIN = S_PIECE[PAWN];
     for (const Move& m : mv) {
+        if (!evade) {
+            int victim = type_at(w, m.to);
+            if (victim != KING) {
+                double gain = (victim < 0 ? 0.0 : S_PIECE[victim]) + DELTA_MARGIN;
+                if (maximizing) { if (stand + gain <= alpha) break; }
+                else { if (stand - gain >= beta) break; }
+            }
+        }
         World child = w;
         push(child, m);
         double v = s_qsearch(child, ctx, alpha, beta, qdepth - 1);
