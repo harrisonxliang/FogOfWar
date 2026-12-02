@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>  // std::abs(int) — the search kernel's centrality term
 #include <cstring>
 #include <random>
 #include <string>
@@ -659,11 +660,13 @@ double s_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int 
     const bool maximizing = (int)w.turn == ctx.side;
     const double stand = s_eval(w, ctx.side, true);
     if (qdepth <= 0) return stand;
-    // FoW's "in check": OUR king attacked with US to move. No stand-pat —
-    // every move is searched, which is what turns qsearch into trap/mate
-    // detection (the python depth-2 couldn't see this class).
+    // FoW's "in check": the MOVER's king is attacked. No stand-pat for
+    // EITHER side — every move is searched, which is what turns qsearch
+    // into trap/mate detection. (v5 audit fix: this previously applied only
+    // to the maximizing side, letting the opponent "stand" on an eval that
+    // doesn't price losing the king — our attacks were undervalued.)
     const int mover_king = lsb(w.bb[KING] & w.occ[w.turn]);
-    const bool evade = maximizing && attacked_by(w, mover_king, !w.turn);
+    const bool evade = attacked_by(w, mover_king, !w.turn);
     if (!evade) {
         if (maximizing) { if (stand >= beta) return stand; alpha = std::max(alpha, stand); }
         else { if (stand <= alpha) return stand; beta = std::min(beta, stand); }
