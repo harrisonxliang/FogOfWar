@@ -1,0 +1,15 @@
+{
+ "fp32": "belief/B_capmark.onnx",
+ "int8": "belief/B_capmark_int8.onnx",
+ "n_val_examples": 50000,
+ "shards": "data/shards/arena30k_capmark",
+ "fp32_onestep_bits": 0.4631314729379207,
+ "int8_onestep_bits": 0.46343194953649763,
+ "fp32_elbo_bits": 0.2829422167075581,
+ "int8_elbo_bits": 0.28320797425876787,
+ "onestep_rel_change": 0.0006487933041363636,
+ "argmax_agreement": 0.9960111498996806,
+ "accuracy_ok": true,
+ "fp32_bytes": 3295267,
+ "int8_bytes": 946189
+}
