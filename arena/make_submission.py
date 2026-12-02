@@ -28,7 +28,7 @@ SKIP_PREFIXES = ('test_', 'check_')  # tests/harnesses don't ship
 SCRIPTS = ('run.sh', 'build.sh')
 
 
-def stage(dest: Path) -> list[Path]:
+def stage(dest: Path, checkpoint: Path) -> list[Path]:
     dest.mkdir(parents=True)
     for script in SCRIPTS:
         shutil.copy(ROOT / 'arena' / script, dest / script)
@@ -37,10 +37,16 @@ def stage(dest: Path) -> list[Path]:
     (dest / 'tracker' / 'cpp').mkdir(parents=True)
     shutil.copy(ROOT / 'tracker' / 'cpp' / 'fowtrack.cpp', dest / 'tracker' / 'cpp' / 'fowtrack.cpp')
     # Belief model: likelihood weighting needs the ONNX file (ONNX Runtime is
-    # in the arena image; bot/entry.py falls back to uniform if it's absent).
-    (dest / 'checkpoints' / 'v1').mkdir(parents=True)
-    shutil.copy(ROOT / 'checkpoints' / 'v1' / 'belief.onnx',
-                dest / 'checkpoints' / 'v1' / 'belief.onnx')
+    # in the arena image). Staged at its REPO-relative path and ALWAYS at the
+    # v1 default path too, so entry.py's default --belief resolves no matter
+    # which checkpoint ships (packaging audit Dec 3: a path mismatch would
+    # fail open to uniform weighting and the old handshake couldn't tell).
+    source = ROOT / checkpoint
+    if not source.exists():
+        raise SystemExit(f'checkpoint not found: {source}')
+    default_path = dest / 'checkpoints' / 'v1' / 'belief.onnx'
+    default_path.parent.mkdir(parents=True)
+    shutil.copy(source, default_path)
     for name in TOP_FILES:
         shutil.copy(ROOT / name, dest / name)
     for package in PACKAGES:
@@ -71,16 +77,26 @@ def handshake(dest: Path) -> None:
         raise SystemExit('staged bot did not answer ready within 15 s')
     if out.strip().splitlines()[:1] != ['ready']:
         raise SystemExit(f'staged bot handshake failed: stdout={out!r} stderr={err[-2000:]}')
+    # Fail-open subsystems MUST prove they are live — a mis-pathed model or
+    # broken import still answers 'ready' (packaging audit Dec 3).
+    if '[bot] belief weighting: ON' not in err:
+        raise SystemExit(f'staged bot booted WITHOUT belief weighting: {err[-2000:]}')
+    if '[bot] tracker:' not in err:
+        raise SystemExit(f'staged bot booted WITHOUT a tracker banner: {err[-2000:]}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=ROOT / 'dist' / 'fow_submission.zip')
+    parser.add_argument('--checkpoint', type=Path,
+                        default=Path('checkpoints/v1/belief.onnx'),
+                        help='ONNX belief model to ship (staged at the v1 '
+                             'default path regardless, so entry.py finds it)')
     args = parser.parse_args()
     # Stage outside the repo: OneDrive can lock files in a synced staging dir.
     with tempfile.TemporaryDirectory(prefix='fow_stage_') as tmp:
         staging = Path(tmp) / 'submission'
-        files = stage(staging)
+        files = stage(staging, args.checkpoint)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(args.out, 'w', zipfile.ZIP_DEFLATED) as zf:
             for path in files:
