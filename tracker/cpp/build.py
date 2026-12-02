@@ -35,7 +35,12 @@ def find_gxx() -> str:
 
 def build() -> Path:
     gxx = find_gxx()
-    cmd = [gxx, '-O2', '-std=c++17', '-shared', '-o', str(LIB), str(SOURCE)]
+    # -O3 + unroll measured at only ~3% here and -march=native can't ship to
+    # the arena (CPU may differ) — keep O3 for parity with arena/build.sh,
+    # skip native. The real search cost is algorithmic (fog eval at leaves),
+    # tracked separately.
+    cmd = [gxx, '-O3', '-funroll-loops', '-std=c++17',
+           '-shared', '-o', str(LIB), str(SOURCE)]
     if os.name == 'nt':
         # Self-contained DLL: no dependency on MinGW runtime DLLs being on PATH.
         cmd += ['-static', '-static-libgcc', '-static-libstdc++']
