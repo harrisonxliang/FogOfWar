@@ -83,6 +83,9 @@ def main():
                         help='force weighting off (the uniform ablation)')
     parser.add_argument('--score-cap', type=int, default=1536,
                         help='max worlds scored by the belief model per turn')
+    parser.add_argument('--cfg', action='append', default=[],
+                        help='PlannerConfig override key=val (float), repeatable '
+                             '— for the parameter sweep (bot/sweep.py)')
     args = parser.parse_args()
 
     if sys.stdin.readline().strip().lower() != 'fow':
@@ -93,7 +96,11 @@ def main():
     side = header[0].lower() == 'w'
     increment = float(header[2])
 
-    cfg = for_method(args.method)
+    overrides = {}
+    for item in args.cfg:
+        key, _, val = item.partition('=')
+        overrides[key.strip()] = float(val)
+    cfg = for_method(args.method, **overrides) if overrides else for_method(args.method)
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
