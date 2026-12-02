@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import sys
 
 import numpy as np
@@ -315,6 +316,60 @@ def test_extra_penalties_steer_choice():
     print('ok: extra penalties (reversal discourager) steer the choice')
 
 
+def test_ghost_board_and_naive_value():
+    from bot import cpp_search
+    from bot.opp_view import make_ghost, naive_mixed_value
+    if not cpp_search.available():
+        print('skip: ghost/naive tests need the C++ kernel')
+        return
+    # At the start position black sees NONE of white: the ghost (side=WHITE,
+    # viewer=black) must remove all 16 white pieces and keep all 16 black.
+    ghost = make_ghost(start_world(), chess.WHITE)
+    colors = [p.color for p in ghost.piece_map().values()]
+    assert sum(1 for c in colors if c == chess.WHITE) == 0
+    assert sum(1 for c in colors if c == chess.BLACK) == 16
+    # The naive opponent must disagree with the clairvoyant one somewhere:
+    # over random midgame positions, naive (beta=0) and full-min values split.
+    from dataclasses import replace as dc_replace
+    cfg = dc_replace(METHODS['N'], beta=0.0)
+    searcher = cpp_search.get_searcher()
+    rng = random.Random(11)
+    differs = 0
+    for board in _random_midgames(rng, count=12):
+        moves = list(fow_moves(board))
+        if not moves:
+            continue
+        x2 = board.copy(stack=False)
+        x2.push(moves[0])
+        naive = naive_mixed_value(x2, board.turn, cfg, searcher,
+                                  cpp_search.cpp_eval)
+        clair = searcher(x2, board.turn, cfg.search_depth)
+        assert np.isfinite(naive)
+        if abs(naive - clair) > 1.0:
+            differs += 1
+    assert differs >= 1, 'ghost opponent never disagreed with clairvoyant'
+    print(f'ok: ghost board exact at start; naive != clairvoyant on '
+          f'{differs}/12 midgames')
+
+
+def _random_midgames(rng, count):
+    out = []
+    for _ in range(count):
+        board = FowBoard()
+        for _ in range(rng.randrange(8, 24)):
+            moves = list(fow_moves(board))
+            if not moves:
+                break
+            board.push(rng.choice(moves))
+            if board.king(chess.WHITE) is None or board.king(chess.BLACK) is None:
+                break
+        else:
+            out.append(board)
+            continue
+        continue
+    return out
+
+
 def test_stub_world_always_has_both_kings():
     # Regression: kings hide all game, so the enemy king is often absent from
     # a last-seen reconstruction. A world with no enemy king evaluates +WIN
@@ -368,6 +423,7 @@ if __name__ == '__main__':
     test_depth2_matches_brute_force()
     test_depth2_sees_hanging_queen_recovery_difference()
     test_extra_penalties_steer_choice()
+    test_ghost_board_and_naive_value()
     test_stub_world_always_has_both_kings()
     test_fallback_veto()
     print('all planner tests passed')

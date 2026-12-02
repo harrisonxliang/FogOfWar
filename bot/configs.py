@@ -77,9 +77,10 @@ METHODS = {
     # beta=1.0 IS the clairvoyance: the reply distribution collapses onto their
     # true-board best reply, so the belief source is never consulted.
     'A': PlannerConfig(method='A', belief='true', beta=1.0),
-    # N: opponent believes our pieces stand where THEY last saw them.
-    # Needs the per-world opponent view from P2's tracker (Nov 30+).
-    'N': PlannerConfig(method='N', belief='naive', beta=0.0),
+    # N: opponent chooses replies from what THEY can see (ghost board,
+    # bot/opp_view.py — history-free opp_view_after). beta=0.5 keeps a
+    # clairvoyant safety floor: V = 0.5*min_all + 0.5*min_over_their_top3.
+    'N': PlannerConfig(method='N', belief='naive', beta=0.5),
     # C: the thesis — diffusion samples of the opponent's belief (P1's sampler,
     # Dec 1 handoff).
     'C': PlannerConfig(method='C', belief='diffusion', beta=0.0),

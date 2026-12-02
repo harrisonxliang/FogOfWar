@@ -122,6 +122,13 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
     if terminal is not None:
         return terminal
 
+    if searcher is not None and cfg.belief == 'naive':
+        # Method N (ghost-board opponent): their replies ranked on what THEY
+        # can see, beta-mixed with the clairvoyant min. bot/opp_view.py.
+        from bot.cpp_search import cpp_eval
+        from bot.opp_view import naive_mixed_value
+        return naive_mixed_value(x2, side, cfg, searcher, cpp_eval)
+
     if cfg.beta >= 1.0:
         # Clairvoyant opponent (method A / fallback): their best reply on the
         # true x2. With the C++ kernel this is a real alpha-beta search; the

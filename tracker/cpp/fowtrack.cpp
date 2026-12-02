@@ -548,6 +548,21 @@ const double S_RING[4] = {12, 8, 4, 0};  // centrality for N/B, center ring out
 // UNDEVELOPED_PENALTY exactly (differential-tested).
 const u64 S_CENTER = bit(27) | bit(28) | bit(35) | bit(36);  // d4 e4 d5 e5
 const double S_CENTER_PAWN = 14, S_UNDEVELOPED = 18;
+const double S_PASSED[8] = {0, 0, 10, 20, 35, 60, 100, 0};
+u64 S_PASSED_MASK[2][64];  // [color][sq]: own+adjacent files strictly ahead
+
+struct STables {
+    STables() {
+        for (int s = 0; s < 64; s++) {
+            int f = file_of(s), r = rank_of(s);
+            for (int ff = f - 1; ff <= f + 1; ff++) {
+                if (ff < 0 || ff > 7) continue;
+                for (int rr = r + 1; rr < 8; rr++) S_PASSED_MASK[WHITE][s] |= bit(sq(ff, rr));
+                for (int rr = 0; rr < r; rr++) S_PASSED_MASK[BLACK][s] |= bit(sq(ff, rr));
+            }
+        }
+    }
+} s_tables_init;
 const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8;
 const int S_QDEPTH = 12;  // quiescence safety cap
 
@@ -578,11 +593,13 @@ double s_eval(const World& w, int side, bool fog) {
     for (int c = 0; c <= 1; c++) {
         const double sign = (c == side) ? 1.0 : -1.0;
         const u64 own = w.occ[c];
+        const u64 enemy_pawns = w.bb[PAWN] & w.occ[!c];
         for (u64 b = w.bb[PAWN] & own; b; b &= b - 1) {
             int s = lsb(b);
             int r = c == WHITE ? rank_of(s) : 7 - rank_of(s);
             score += sign * (S_PIECE[PAWN] + S_PAWN_RANK[r]
-                             + ((S_CENTER >> s) & 1 ? S_CENTER_PAWN : 0.0));
+                             + ((S_CENTER >> s) & 1 ? S_CENTER_PAWN : 0.0)
+                             + ((S_PASSED_MASK[c][s] & enemy_pawns) ? 0.0 : S_PASSED[r]));
         }
         for (int pt : {KNIGHT, BISHOP}) {
             for (u64 b = w.bb[pt] & own; b; b &= b - 1) {

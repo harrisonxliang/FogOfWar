@@ -38,6 +38,28 @@ PAWN_RANK_BONUS = [0, 0, 2, 5, 10, 20, 40, 0]
 CENTER_SQUARES = frozenset((chess.D4, chess.E4, chess.D5, chess.E5))
 CENTER_PAWN_BONUS = 14
 UNDEVELOPED_PENALTY = 18
+# Passed pawns (v5): no enemy pawn ahead on own or adjacent files. Promotion
+# races decide fog endgames; 40 cp at rank 7 was far too timid.
+PASSED_BONUS = [0, 0, 10, 20, 35, 60, 100, 0]
+
+
+def _passed_masks():
+    masks = [[0] * 64, [0] * 64]  # [BLACK], [WHITE] — indexable by chess color
+    for square in range(64):
+        f, r = square % 8, square // 8
+        white_span = black_span = 0
+        for ff in (f - 1, f, f + 1):
+            if 0 <= ff <= 7:
+                for rr in range(r + 1, 8):
+                    white_span |= 1 << (rr * 8 + ff)
+                for rr in range(r):
+                    black_span |= 1 << (rr * 8 + ff)
+        masks[chess.WHITE][square] = white_span
+        masks[chess.BLACK][square] = black_span
+    return masks
+
+
+PASSED_MASKS = _passed_masks()
 
 # Minor-piece centralization (tiny PST): bonus by Chebyshev ring from center.
 _RING_BONUS = (12, 8, 4, 0)  # center 2x2, next ring, next, rim
@@ -116,9 +138,13 @@ def material_eval(board: chess.Board, side: chess.Color, fog: bool = False) -> f
         value = PIECE_VALUES[piece.piece_type]
         if piece.piece_type == chess.PAWN:
             rank = chess.square_rank(square)
-            value += PAWN_RANK_BONUS[rank if piece.color else 7 - rank]
+            relative = rank if piece.color else 7 - rank
+            value += PAWN_RANK_BONUS[relative]
             if square in CENTER_SQUARES:
                 value += CENTER_PAWN_BONUS
+            if not (PASSED_MASKS[piece.color][square]
+                    & int(board.pieces(chess.PAWN, not piece.color))):
+                value += PASSED_BONUS[relative]
         elif piece.piece_type in (chess.KNIGHT, chess.BISHOP):
             value += CENTRALITY[square]
             if chess.square_rank(square) == (0 if piece.color else 7):
