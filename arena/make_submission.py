@@ -106,8 +106,13 @@ def main():
                 with open(path, 'rb') as fh:
                     zf.writestr(info, fh.read(), zipfile.ZIP_DEFLATED)
         handshake(staging)  # after zipping, so its __pycache__ isn't shipped
+    import hashlib
+    digest = hashlib.sha256(args.out.read_bytes()).hexdigest()
     size = args.out.stat().st_size
     print(f'{args.out} — {len(files)} files, {size / 1024:.0f} KiB; handshake ok')
+    print(f'SHA-256 {digest}')
+    print('  ^ this must match the arena submit page after upload, or the '
+          'wrong ZIP is live')
 
 
 if __name__ == '__main__':

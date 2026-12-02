@@ -30,13 +30,14 @@ from bot.planner import move_risk, plan_move
 from bot.entry import make_tracker
 
 
-def analyze(replay_path, side_name, targets, budget, method, score_cap):
+def analyze(replay_path, side_name, targets, budget, method, score_cap,
+            belief='checkpoints/v1/belief.onnx'):
     replay = json.loads(Path(replay_path).read_text())
     frames = replay['frames']
     side = side_name == 'white'
     cfg = for_method(method)
     tracker = make_tracker('exact', side, None, 0, 1.5)
-    weighter = make_weighter('checkpoints/v1/belief.onnx', side)
+    weighter = make_weighter(belief, side)
     rng = np.random.default_rng(0)
     print(f"replay {replay['id']}: we are {side_name} "
           f"({replay[side_name]}), result {replay['result']} ({replay['reason']})\n")
@@ -54,6 +55,8 @@ def analyze(replay_path, side_name, targets, budget, method, score_cap):
                 _report(tracker, weighter, side, cfg, rng, ply, actual_uci,
                         budget, score_cap)
             tracker.record_move(chess.Move.from_uci(actual_uci))
+            if weighter is not None and hasattr(weighter, 'record_move'):
+                weighter.record_move(actual_uci)
     print('done (history replayed to the end)')
 
 
@@ -163,12 +166,13 @@ def main():
     parser.add_argument('--budget', type=float, default=6.0)
     parser.add_argument('--method', default='A')
     parser.add_argument('--score-cap', type=int, default=1536)
+    parser.add_argument('--belief', default='checkpoints/v1/belief.onnx')
     parser.add_argument('--explain', nargs='*', default=[],
                         help='move ucis to break down per sampled world')
     args = parser.parse_args()
     EXPLAIN.extend(args.explain)
     analyze(args.replay, args.side, set(args.plies), args.budget,
-            args.method, args.score_cap)
+            args.method, args.score_cap, belief=args.belief)
 
 
 if __name__ == '__main__':
