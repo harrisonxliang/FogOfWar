@@ -689,10 +689,22 @@ double s_eval(const World& w, int side, bool fog) {
 
 struct SearchCtx { int side; bool use_q; long long nodes; };
 
+// MVV-LVA ordering (Dec 3): among captures, grab the most valuable victim with
+// the least valuable attacker first (PxQ before QxQ) — more alpha-beta cutoffs
+// => deeper search in the same budget. Pure reordering: the min/max VALUE is
+// unchanged (differential tests still exact), only node count drops. Promotions
+// (victim type via to-square) and quiet moves score 0 and sort after captures.
+inline double s_order_key(const World& w, const Move& m) {
+    int victim = type_at(w, m.to);
+    if (victim < 0) return 0.0;                       // quiet / ep / promo push
+    int attacker = type_at(w, m.from);
+    // victim value dominates; subtract a small attacker term for LVA tiebreak.
+    return S_PIECE[victim] * 16.0 - (attacker < 0 ? 0.0 : S_PIECE[attacker]);
+}
+
 inline void s_order_captures_first(const World& w, std::vector<Move>& mv) {
     std::stable_sort(mv.begin(), mv.end(), [&](const Move& a, const Move& b) {
-        int va = type_at(w, a.to), vb = type_at(w, b.to);
-        return (va < 0 ? -1.0 : S_PIECE[va]) > (vb < 0 ? -1.0 : S_PIECE[vb]);
+        return s_order_key(w, a) > s_order_key(w, b);
     });
 }
 
