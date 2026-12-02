@@ -41,7 +41,10 @@ def load():
     global _LIB
     if _LIB is not None:
         return _LIB
-    path = LIB_DIR / LIB_NAME
+    # FOW_DLL lets an A/B harness load an alternate build (e.g. an old binary)
+    # for one process without touching the committed library.
+    override = os.environ.get('FOW_DLL')
+    path = Path(override) if override else LIB_DIR / LIB_NAME
     if not path.exists():
         return None
     lib = ctypes.CDLL(str(path))

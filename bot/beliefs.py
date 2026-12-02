@@ -131,9 +131,11 @@ class CapmarkWeighter:
         self.tracker = ViewTracker(viewer_is_white=side, capture_marks=True)
         self.belief = DiffusionBelief(str(onnx_path), threads=threads)
         self.belief.warmup(batch=8, T=1)
+        self.ply = 0
 
     def observe(self, observation_text: str) -> None:
         self.tracker.observe(observation_text)
+        self.ply += 1
 
     def record_move(self, uci: str) -> None:
         self.tracker.own_move(uci)

@@ -189,7 +189,7 @@ def main():
             worlds, legal, side, cfg, budget, rng,
             danger_index=0 if tracker.danger() else None,
             log_weights=log_weights, extra_penalties=extra,
-            ply=(weighter.ply if weighter is not None else our_move_count * 2))
+            ply=getattr(weighter, 'ply', our_move_count * 2))
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)
