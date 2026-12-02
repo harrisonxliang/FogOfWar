@@ -96,12 +96,24 @@ def main():
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     parser.add_argument('--out', type=Path, default=Path('checkpoints'))
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--init', type=Path, default=None,
+                        help='warm-start from an existing belief.pt '
+                             '(fine-tune; pair with a lower --lr, e.g. 1e-4)')
     args = parser.parse_args()
 
     arrays, train_idx, val_idx = load_split(args.data)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
     model = BeliefNet(args.channels, args.blocks).to(args.device)
+    if args.init is not None:
+        snapshot = torch.load(args.init, map_location=args.device)
+        config = snapshot.get('config', {})
+        if config and (config.get('channels') != args.channels
+                       or config.get('blocks') != args.blocks):
+            raise SystemExit(f'--init architecture {config} != '
+                             f'({args.channels} ch, {args.blocks} blocks)')
+        model.load_state_dict(snapshot['state_dict'])
+        print(f'warm-started from {args.init}')
     print(f'{parameter_count(model):,} parameters, device {args.device}')
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     steps_per_epoch = max(1, len(train_idx) // args.batch)
