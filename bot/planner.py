@@ -124,13 +124,21 @@ def move_risk(worlds, legal_moves, side, log_weights=None, epsilon_veto=0.5,
 
 
 def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
-               searcher=None):
+               searcher=None, ply=0):
     """V(x, a) for one world and one candidate move."""
     x2 = world.copy(stack=False)
     x2.push(move)
     terminal = terminal_score(x2, side)
     if terminal is not None:
         return terminal
+
+    if searcher is not None and cfg.belief == 'diffusion':
+        # Method C (the thesis): the opponent reasons over diffusion-sampled
+        # belief boards of x2 (P1's model), not the true board. Fail-open to
+        # the clairvoyant search. bot/opp_view_diffusion.py.
+        from bot.opp_view_diffusion import diffusion_opp_value
+        return diffusion_opp_value(x2, side, cfg, searcher, cfg.belief_onnx,
+                                   rng, ply)
 
     if searcher is not None and cfg.belief == 'naive':
         # Method N (ghost-board opponent): their replies ranked on what THEY
@@ -290,7 +298,7 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
               predictor=None, state=None, danger_index=None,
               eval_config=None, belief_source=None, now=time.monotonic,
-              log_weights=None, extra_penalties=None):
+              log_weights=None, extra_penalties=None, ply=0):
     """Run one turn. Returns (uci, diagnostics). Never raises for lack of time.
 
     worlds: candidate world boards (the tracker's scored slice, or the stub's
@@ -423,7 +431,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                     break
                 values[mi, wi] = score_pair(world, move, side, cfg, source,
                                             evals['reply'], evals['truth'],
-                                            rng, searcher=searcher) - penalties[move]
+                                            rng, searcher=searcher,
+                                            ply=ply) - penalties[move]
             if aborted:
                 break
         if aborted:

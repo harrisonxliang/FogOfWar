@@ -99,8 +99,10 @@ def main():
     overrides = {}
     for item in args.cfg:
         key, _, val = item.partition('=')
-        overrides[key.strip()] = float(val)
-    cfg = for_method(args.method, **overrides) if overrides else for_method(args.method)
+        overrides[key.strip()] = float(val)   # --cfg sweeps numeric dials only
+    # Method C's opponent model uses the same belief ONNX we weight with.
+    overrides.setdefault('belief_onnx', args.belief)
+    cfg = for_method(args.method, **overrides)
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
@@ -186,7 +188,8 @@ def main():
         uci, diag = plan_move(
             worlds, legal, side, cfg, budget, rng,
             danger_index=0 if tracker.danger() else None,
-            log_weights=log_weights, extra_penalties=extra)
+            log_weights=log_weights, extra_penalties=extra,
+            ply=(weighter.ply if weighter is not None else our_move_count * 2))
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)

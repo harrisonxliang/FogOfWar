@@ -76,6 +76,10 @@ class PlannerConfig:
     use_cpp_search: bool = True
     search_depth: int = 3
     deep_schedule: tuple = ((5, 5), (3, 6), (2, 7))
+    # Method C: the opponent's diffusion belief model (P1's sampler). Path set
+    # by entry.py --belief; the opponent samples believed boards of the
+    # hypothetical world and picks replies there. bot/opp_view_diffusion.py.
+    belief_onnx: str = 'belief/B_capmark_int8.onnx'
     fallback_worlds: int = 3        # worlds for the always-ready PIMC floor
 
 
@@ -88,9 +92,9 @@ METHODS = {
     # bot/opp_view.py — history-free opp_view_after). beta=0.5 keeps a
     # clairvoyant safety floor: V = 0.5*min_all + 0.5*min_over_their_top3.
     'N': PlannerConfig(method='N', belief='naive', beta=0.5),
-    # C: the thesis — diffusion samples of the opponent's belief (P1's sampler,
-    # Dec 1 handoff).
-    'C': PlannerConfig(method='C', belief='diffusion', beta=0.0),
+    # C: the thesis — the opponent reasons over diffusion samples of its belief
+    # (P1's sampler). beta=0.5 keeps a clairvoyant safety floor like N.
+    'C': PlannerConfig(method='C', belief='diffusion', beta=0.5),
     # B/D: own worlds from diffusion — declared so the registry is complete;
     # belief_sources raises NotImplementedError until own_worlds exists.
     'B': PlannerConfig(method='B', belief='true', own_worlds='diffusion', beta=1.0),
