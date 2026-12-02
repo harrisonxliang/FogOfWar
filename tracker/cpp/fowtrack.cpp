@@ -645,10 +645,15 @@ double s_eval(const World& w, int side, bool fog) {
     score -= 25.0 * popcnt(attackers_bb(w, our_king, !side));
     score += 25.0 * popcnt(attackers_bb(w, their_king, side));
     // Endgame: king activity + rook activity, weighted by how far into the
-    // endgame we are (mirror boardeval.evaluator.endgame_terms).
+    // endgame we are (mirror boardeval.evaluator.endgame_terms). Cheap gate
+    // first (v7.1): if BOTH sides still have >= S_EG_PHASE non-pawn material
+    // the phase factor is 0 for both colors, so skip the whole block — it was
+    // costing 2x eval time (4.3->2.0 Mnode/s) at every middlegame leaf.
+    const double np_w = nonpawn_material(w, WHITE), np_b = nonpawn_material(w, BLACK);
+    if (np_w < S_EG_PHASE || np_b < S_EG_PHASE)
     for (int c = 0; c <= 1; c++) {
         const double sign = (c == side) ? 1.0 : -1.0;
-        const double enemy_np = nonpawn_material(w, !c);
+        const double enemy_np = (!c == WHITE) ? np_w : np_b;
         const double phase = std::max(0.0, std::min(1.0,
             (S_EG_PHASE - enemy_np) / S_EG_PHASE));
         if (phase <= 0.0) continue;

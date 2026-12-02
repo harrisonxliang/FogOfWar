@@ -94,11 +94,17 @@ def _chebyshev(a, b):
 def endgame_terms(board, side):
     """King activity + rook activity, weighted by how deep into the endgame we
     are. Symmetric in the two colors; from `side`'s perspective."""
+    # Cheap gate (v7.1): if BOTH sides are still above the phase threshold the
+    # result is 0 — skip the machinery (it was ~doubling eval cost at every
+    # middlegame leaf, starving the search to rounds=1 on the arena box).
+    np_w = _nonpawn_material(board, chess.WHITE)
+    np_b = _nonpawn_material(board, chess.BLACK)
+    if np_w >= ENDGAME_PHASE_CP and np_b >= ENDGAME_PHASE_CP:
+        return 0.0
     total = 0.0
     for color, sign in ((side, 1.0), (not side, -1.0)):
         enemy = not color
-        # Phase: 0 in the opening, 1.0 once the enemy has only king+pawns.
-        enemy_np = _nonpawn_material(board, enemy)
+        enemy_np = np_w if enemy == chess.WHITE else np_b
         phase = max(0.0, min(1.0, (ENDGAME_PHASE_CP - enemy_np) / ENDGAME_PHASE_CP))
         if phase <= 0.0:
             continue

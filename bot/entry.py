@@ -152,6 +152,13 @@ def main():
             # 1-10 (tiny |S|, nothing at stake), leaving rounds=1 through the
             # middlegame where games are decided. Save it for later.
             budget = min(budget, 3.0)
+        # Low-|S| cap (v7.1, after a 34 s opening move vs Instructors): when
+        # the tracker is near-certain of the board, a full depth-7 deep
+        # schedule on 1-2 worlds can blow tens of seconds for little gain.
+        # Perfect/near-perfect info needs far less wall time.
+        s_now = tracker.size() if hasattr(tracker, 'size') else len(worlds)
+        if s_now <= 4:
+            budget = min(budget, 4.0)
         # Oscillation discourager: undoing any of our last 4 moves costs
         # 80/40/27/20 cp — the arena showed 2-cycles sailing past a
         # last-move-only penalty (king dances, piece shuffles burning tempi).
