@@ -363,3 +363,14 @@ log w(x) = Î£_hidden log p(piece on square). One ONNX batch scores the candidate
 - [ ] Timing: per-stage budget assertions on the dev machine with margin; no move over
       budget across a full local game.
 - [ ] 50 clean local games at 180+2 before any arena submission (working agreement).
+
+## Dec 3 ~2am — ply-51 regression reinterpreted (killer worlds + forensics)
+With killer worlds priced in every round (planner.augment_with_killers), the
+vclbq6fj ply-51 'must play e8f7' assertion is RETIRED: --explain shows c6e7
+and e8f7 EACH die in exactly one modeled world (w14/w15, agg 0.002 each) and
+sit 18cp apart — model-equivalent; the old bot's e8f7 dodged reality by luck.
+The discriminator is the BELIEF WEIGHT on rook-infiltration worlds (0.2% vs
+reality), i.e. the self-play miscalibration — addressed by the real-replay
+retrain, not by risk_penalty (40k experiment: no effect, penalties cancel
+symmetrically). Keep: killer-world augmentation (honest pricing), 20k penalty
+until the X1 sweep on real replays.

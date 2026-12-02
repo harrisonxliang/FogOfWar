@@ -671,10 +671,23 @@ double s_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int 
         if (maximizing) { if (stand >= beta) return stand; alpha = std::max(alpha, stand); }
         else { if (stand <= alpha) return stand; beta = std::min(beta, stand); }
     }
+    // Non-evade qsearch = captures + en-passant + QUIET PROMOTIONS (audit:
+    // promo pushes land on empty squares, so a plain capture mask missed
+    // them — a 7th-rank passer was mispriced ~660cp at every leaf). The ep
+    // pass is pawn-restricted: widening the global to_mask let any piece
+    // "capture" the empty ep square as a cherry-picked quiet move.
     std::vector<Move> mv;
-    u64 targets = evade ? ~0ULL : w.occ[!w.turn];
-    if (!evade && w.ep > 0) targets |= bit(w.ep);  // ep captures land on empty
-    gen_moves(w, ~0ULL, targets, mv);
+    if (!evade && w.ep > 0)
+        gen_moves(w, w.bb[PAWN] & w.occ[w.turn], bit(w.ep), mv);
+    std::vector<Move> more;
+    gen_moves(w, ~0ULL, evade ? ~0ULL : w.occ[!w.turn], more);
+    mv.insert(mv.end(), more.begin(), more.end());
+    if (!evade) {
+        gen_moves(w, w.bb[PAWN] & w.occ[w.turn],
+                  (w.turn == WHITE ? RANK8 : RANK1) & ~(w.occ[0] | w.occ[1]),
+                  more);
+        mv.insert(mv.end(), more.begin(), more.end());
+    }
     if (mv.empty()) {
         if (!evade) return stand;
         return maximizing ? -S_WIN : S_WIN;  // no legal moves = mover loses
@@ -701,9 +714,11 @@ double s_search(const World& w, SearchCtx& ctx, int depth, double alpha, double 
                          : s_eval(w, ctx.side, true);
     std::vector<Move> mv;
     gen_moves(w, ~0ULL, ~0ULL, mv);
-    if (mv.empty()) return s_eval(w, ctx.side, true);  // mirrors python reference
-    s_order_captures_first(w, mv);
     const bool maximizing = (int)w.turn == ctx.side;
+    // Referee rule: a mover with no pseudo-legal moves LOSES (referee.py's
+    // 'No legal moves'); qsearch already encoded this, full-width now too.
+    if (mv.empty()) return maximizing ? -S_WIN : S_WIN;
+    s_order_captures_first(w, mv);
     double best = maximizing ? -1e18 : 1e18;
     for (const Move& m : mv) {
         World child = w;

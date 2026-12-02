@@ -37,7 +37,14 @@ class PlannerConfig:
     # hard filter — a 2% death chance costs 400 cp, so survival trades off
     # against material instead of silently passing (old delta=0.02 admitted
     # the exact fog-queen mass that killed us) or banning good moves.
-    risk_penalty: float = 20_000.0  # cp per unit king-loss mass
+    risk_penalty: float = 20_000.0  # cp per unit king-loss mass. A 40k
+                                    # experiment (Dec 3) changed nothing at
+                                    # vclbq6fj ply 51 — forensics showed the
+                                    # candidate moves EACH carry a ~0.2%
+                                    # terminal world, so penalties cancel;
+                                    # the discriminator is belief weight on
+                                    # the killer worlds (model retrain), not
+                                    # this dial. Sweep on real replays: X1.
     risk_cap: float = 0.25          # absolute filter: only moves >25% mass excluded
     veto_delta: float = 0.02        # legacy sample-level veto (superseded by the above)
     epsilon: float = 0.3            # sampling epsilon-mix; raised 0.25 -> 0.3

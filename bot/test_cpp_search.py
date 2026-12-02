@@ -53,7 +53,8 @@ def py_minimax(board, side, depth):
         return material_eval(board, side, fog=True)
     moves = list(fow_moves(board))
     if not moves:
-        return material_eval(board, side, fog=True)
+        # Referee: a mover with no pseudo-legal moves loses.
+        return -100000.0 if board.turn == side else 100000.0
     best = None
     maximizing = board.turn == side
     for move in moves:
@@ -113,6 +114,22 @@ def test_qsearch_resolves_hanging_capture():
     print('ok: quiescence resolves the hanging-queen recapture')
 
 
+def test_qsearch_sees_quiet_promotion():
+    # Reviewer repro: White Kh1+Rc5 vs Black Kh8 + pawn a2, BLACK to move.
+    # The a2 pawn queens next ply; qsearch at depth 0 must price that, not
+    # stand pat on the 240cp passer eval.
+    board = FowBoard(None)
+    board.set_piece_at(chess.H1, chess.Piece.from_symbol('K'))
+    board.set_piece_at(chess.C5, chess.Piece.from_symbol('R'))
+    board.set_piece_at(chess.H8, chess.Piece.from_symbol('k'))
+    board.set_piece_at(chess.A2, chess.Piece.from_symbol('p'))
+    board.turn = chess.BLACK
+    board.castling_rights = 0
+    value = cpp_search.cpp_search(board, chess.WHITE, 0, qsearch=True)
+    assert value < -200, f'qsearch must see a1=Q, got {value}'
+    print('ok: quiescence resolves a quiet promotion')
+
+
 def test_search_catches_two_ply_trap():
     # The zhgf2qgt trap, faithfully: white king e1 BOXED by its own pieces
     # (Qd1, Bf1, Pd2, Pe2), f2 open and the only flight square. Black queen
@@ -167,6 +184,7 @@ if __name__ == '__main__':
     test_search_depth1_equality(positions)
     test_search_depth2_equality(positions)
     test_qsearch_resolves_hanging_capture()
+    test_qsearch_sees_quiet_promotion()
     test_search_catches_two_ply_trap()
     bench()
     print('all cpp search tests passed')

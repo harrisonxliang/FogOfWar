@@ -110,7 +110,17 @@ def move_risk(worlds, legal_moves, side, log_weights=None, epsilon_veto=0.5,
     weights = wv[np.array(indices)[used]]
     weights = weights / weights.sum()
     mass = flags[:, used] @ weights
-    return mass, {'risk_worlds': len(used)}
+    # Killer bookkeeping (regression vclbq6fj ply 51, round 2): for each
+    # risky move remember ONE world where it dies, so the deep stages can
+    # evaluate the move against its documented killer even when the K=8
+    # sample happens to miss it — a detected danger must never be
+    # statistically forgotten by a deeper, narrower re-search.
+    killers = {}
+    for row, move in enumerate(legal_moves):
+        hits = np.nonzero(flags[row, used])[0]
+        if len(hits):
+            killers[move] = int(indices[used[int(hits[0])]])
+    return mass, {'risk_worlds': len(used), 'killers': killers}
 
 
 def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
@@ -326,6 +336,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                      log_weights=log_weights,
                                      epsilon_veto=cfg.epsilon_veto, rng=rng,
                                      deadline=deadline, now=now)
+    killers = risk_info.pop('killers', {})
     floor = float(risk_mass.min()) if len(risk_mass) else 0.0
     allowed_mask = risk_mass <= max(floor + 1e-9, cfg.risk_cap)
     if len(risk_mass):
@@ -364,6 +375,24 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             'risk': {'floor': floor, 'allowed': len(allowed),
                      'legal': len(legal_moves), **risk_info}}
 
+    def augment_with_killers(moves, boards, weights, idx_set):
+        """Every scored candidate faces its documented killer world (the
+        move_risk sample where it loses the king), at weight 0.05 — a
+        detected danger must never be statistically forgotten just because
+        the K-sample missed it (regression vclbq6fj ply 51, rounds 2 AND 3:
+        the deeper the search, the more material outshouts a mispriced
+        4.5% death)."""
+        extra = list(dict.fromkeys(
+            killers[mv] for mv in moves
+            if mv in killers and killers[mv] not in idx_set))
+        if not extra:
+            return boards, weights, idx_set
+        new_boards = list(boards) + [worlds[i] for i in extra]
+        new_weights = np.concatenate([
+            np.asarray(weights) * (1.0 - 0.05 * len(extra)),
+            np.full(len(extra), 0.05)])
+        return new_boards, new_weights, idx_set | set(extra)
+
     for k, m in cfg.widening:
         if now() >= deadline:
             break
@@ -382,6 +411,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             slots = short_diag['slots']
         if not candidates:
             break
+        picked, agg_weights, picked_idx = augment_with_killers(
+            candidates, picked, agg_weights, {int(i) for i in indices})
 
         values = np.zeros((len(candidates), len(picked)))
         aborted = False
@@ -409,7 +440,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                    'move': None, 'rejected': 'all_vetoed'})
             continue
         incumbent = move
-        last_round = (candidates, values, agg_weights, picked)
+        last_round = (candidates, values, agg_weights, picked, picked_idx)
         diag['completed_rounds'] += 1
         diag['rounds'].append({
             'k': len(picked), 'm': len(candidates), 'move': move,
@@ -427,18 +458,23 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     # C++ kernel, one Python depth-2 stage (the pre-kernel behavior).
     if (cfg.deep_topk > 0 and diag['completed_rounds'] > 0
             and now() < deadline):
-        candidates, values, agg_weights, picked = last_round
+        candidates, values, agg_weights, picked, picked_idx = last_round
 
-        def rank_by_choose_aggregate(moves, matrix):
+        def rank_by_choose_aggregate(moves, matrix, weights):
             # Audit #4: rank with the SAME aggregate choose() optimizes
             # ((1-lam)*weighted mean + lam*worst world), not the raw mean —
             # otherwise the just-chosen incumbent can drop out of the set.
             matrix = np.asarray(matrix)
-            agg = (1.0 - cfg.lam) * (matrix @ agg_weights) \
+            agg = (1.0 - cfg.lam) * (matrix @ weights) \
                 + cfg.lam * matrix.min(axis=1)
             return [moves[int(i)] for i in np.argsort(-agg)]
 
-        ranked = rank_by_choose_aggregate(candidates, values)
+        def stage_worlds(deep_moves):
+            boards, stage_w, _ = augment_with_killers(
+                deep_moves, picked, agg_weights, picked_idx)
+            return boards, stage_w
+
+        ranked = rank_by_choose_aggregate(candidates, values, agg_weights)
         incumbent_move = next((mv for mv in candidates
                                if mv.uci() == incumbent), None)
         schedule = (cfg.deep_schedule if searcher is not None
@@ -449,9 +485,10 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             deep = list(ranked[:topk])
             if incumbent_move is not None and incumbent_move not in deep:
                 deep[-1] = incumbent_move  # the champion always defends
-            deep_values = np.zeros((len(deep), len(picked)))
+            stage_picked, stage_w = stage_worlds(deep)
+            deep_values = np.zeros((len(deep), len(stage_picked)))
             aborted = False
-            for wi, world in enumerate(picked):
+            for wi, world in enumerate(stage_picked):
                 for mi, move in enumerate(deep):
                     if now() >= deadline:
                         aborted = True
@@ -482,7 +519,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             if aborted:
                 break
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
-                                       weights=agg_weights, lam=cfg.lam,
+                                       weights=stage_w, lam=cfg.lam,
                                        veto_threshold=cfg.risk_cap)
             if choice_diag['all_vetoed'] and (incumbent_move is None
                                               or incumbent_move not in deep):
@@ -501,9 +538,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             incumbent_move = next((mv for mv in deep
                                    if mv.uci() == incumbent), incumbent_move)
             diag['completed_rounds'] += 1
-            diag['rounds'].append({'deep': depth, 'k': len(picked),
+            diag['rounds'].append({'deep': depth, 'k': len(stage_picked),
                                    'm': len(deep), 'move': move,
                                    'vetoed': choice_diag['vetoed']})
-            ranked = rank_by_choose_aggregate(deep, deep_values)
+            ranked = rank_by_choose_aggregate(deep, deep_values, stage_w)
 
     return incumbent, diag
