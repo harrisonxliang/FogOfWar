@@ -104,10 +104,13 @@ def main():
 
     tracker_seconds = 0.0  # spent on observations since our last move
     recent_ucis = []  # our last few moves, for the oscillation discourager
+    repeat_counts = {}  # (observation, uci) -> times played (draw steering)
+    last_observation = ''
     our_move_count = 0
     for raw in sys.stdin:
         line = raw.strip()
         if len(line) == 64 and set(line) <= OBSERVATION_CHARACTERS:
+            last_observation = line
             started = time.monotonic()
             tracker.update(line)
             if weighter is not None:
@@ -140,7 +143,10 @@ def main():
                 print(f'[bot] world scoring failed ({error}); uniform this turn',
                       file=sys.stderr, flush=True)
                 worlds, log_weights = tracker.worlds(), None
-        budget = max(0.1, budget_for(remaining, increment) - tracker_seconds)
+        score_seconds = belief_info.get('score_s', 0.0)
+        budget = max(0.1, min(budget_for(remaining, increment)
+                              - tracker_seconds - score_seconds,
+                              0.5 * remaining))
         if our_move_count < 5:
             # Opening cap: arena logs showed 10-13 s burned per move on plies
             # 1-10 (tiny |S|, nothing at stake), leaving rounds=1 through the
@@ -155,11 +161,24 @@ def main():
             for mv in legal:
                 if mv.uci()[:4] == reverse:
                     extra[mv] = max(extra.get(mv, 0.0), 80.0 / (age + 1))
+        # Repetition steering (audit #6): the referee draws on threefold
+        # repetition, which the tracker cannot see. Replaying a move we
+        # already played under the IDENTICAL observation is how our shuffle
+        # cycles manifest — tax each recurrence harder than the last.
+        for mv in legal:
+            seen = repeat_counts.get((last_observation, mv.uci()), 0)
+            if seen:
+                extra[mv] = max(extra.get(mv, 0.0), 70.0 * seen)
         uci, diag = plan_move(
             worlds, legal, side, cfg, budget, rng,
             danger_index=0 if tracker.danger() else None,
             log_weights=log_weights, extra_penalties=extra)
+        # The move goes on the wire BEFORE bookkeeping (audit #3): at low
+        # clock, record_move on a 100k-world set must not cost the game.
+        print('move ' + uci, flush=True)
         recent_ucis = (recent_ucis + [uci])[-4:]
+        repeat_counts[(last_observation, uci)] = \
+            repeat_counts.get((last_observation, uci), 0) + 1
         our_move_count += 1
         tracker.record_move(chess.Move.from_uci(uci))
         if hasattr(tracker, 'time_budget'):
@@ -174,7 +193,6 @@ def main():
               f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")}',
               file=sys.stderr, flush=True)
         tracker_seconds = 0.0
-        print('move ' + uci, flush=True)
 
 
 if __name__ == '__main__':

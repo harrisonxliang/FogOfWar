@@ -323,10 +323,12 @@ def test_ghost_board_and_naive_value():
         print('skip: ghost/naive tests need the C++ kernel')
         return
     # At the start position black sees NONE of white: the ghost (side=WHITE,
-    # viewer=black) must remove all 16 white pieces and keep all 16 black.
+    # viewer=black) removes all white pieces EXCEPT the king (removing it
+    # made every ghost eval terminal — the bug behind method N's 0-6).
     ghost = make_ghost(start_world(), chess.WHITE)
     colors = [p.color for p in ghost.piece_map().values()]
-    assert sum(1 for c in colors if c == chess.WHITE) == 0
+    assert sum(1 for c in colors if c == chess.WHITE) == 1
+    assert ghost.king(chess.WHITE) is not None
     assert sum(1 for c in colors if c == chess.BLACK) == 16
     # The naive opponent must disagree with the clairvoyant one somewhere:
     # over random midgame positions, naive (beta=0) and full-min values split.

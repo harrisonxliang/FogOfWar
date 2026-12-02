@@ -29,13 +29,22 @@ from tracker.fastvision import board_vision
 
 def make_ghost(board, side):
     """The opponent's believed board of `board`: our (side's) pieces outside
-    vision(board, not side) are removed."""
+    vision(board, not side) are removed — EXCEPT the king.
+
+    Audit fix (Dec 3, the bug behind method N's first 0-6): removing our
+    hidden king made every post-reply ghost eval terminal +WIN for them, so
+    'their top-3 replies' were movegen-order noise. The king stays where it
+    truly stands: they know one exists, they cannot exploit a square they
+    cannot see, and keeping it preserves eval comparability across replies.
+    """
+    import chess
     them = not side
     visible = board_vision(board, them)
     ghost = board.copy(stack=False)
     for square in list(ghost.piece_map()):
         piece = ghost.piece_at(square)
-        if piece.color == side and not (visible >> square) & 1:
+        if (piece.color == side and piece.piece_type != chess.KING
+                and not (visible >> square) & 1):
             ghost.remove_piece_at(square)
     return ghost
 

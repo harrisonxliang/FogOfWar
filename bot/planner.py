@@ -143,7 +143,14 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
     legal_ucis = [reply.uci() for reply in replies]
 
     # Rank replies on the boards THEY might believe in, from THEIR side.
-    boards = source.boards_for_reply(x2, side, cfg.J, rng)
+    try:
+        boards = source.boards_for_reply(x2, side, cfg.J, rng)
+    except NotImplementedError:
+        # Unarmed belief source (e.g. method N without the C++ kernel, or
+        # method C before the diffusion sampler lands): degrade to the
+        # clairvoyant reply instead of crashing the process (audit #2 —
+        # an escaped exception here is a forfeit).
+        return eval_after_best_reply(x2, truth_eval, side)
     totals, counts = {}, {}
     for believed in boards:
         for reply in replies:
@@ -222,7 +229,8 @@ def score_pair_depth2(world, move, side, truth_eval):
 
 
 def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
-                  log_weights=None, penalties=None):
+                  log_weights=None, penalties=None, deadline=None,
+                  now=time.monotonic):
     """Proposal step 2: the always-ready safe move. A handful of worlds x
     every candidate move x eval-after-their-best-reply, with the risk penalty.
 
@@ -240,7 +248,13 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
                                                      size=cfg.fallback_worlds,
                                                      replace=False)]
     values = np.zeros((len(legal_moves), len(picked)))
+    done_worlds = 0
     for wi, world in enumerate(picked):
+        # Audit fix (Dec 3): the fallback used to run to completion past the
+        # deadline — at low clock that is the difference between a weak move
+        # and a time forfeit. Partial world columns are discarded.
+        if deadline is not None and now() >= deadline and done_worlds:
+            break
         for mi, move in enumerate(legal_moves):
             x2 = world.copy(stack=False)
             if not world.is_pseudo_legal(move):
@@ -248,9 +262,16 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
                 continue
             x2.push(move)
             values[mi, wi] = eval_after_best_reply(x2, truth_eval, side)
+        done_worlds = wi + 1
+    values = values[:, :max(done_worlds, 1)]
     if penalties is not None:
         values -= np.array([penalties.get(mv, 0.0)
                             for mv in legal_moves])[:, None]
+    if done_worlds == 0:
+        # Out of time before a single column: least-penalized move.
+        if penalties:
+            return min(legal_moves, key=lambda mv: penalties.get(mv, 0.0)).uci()
+        return legal_moves[0].uci()
     move, _ = choose([mv.uci() for mv in legal_moves], values,
                      lam=cfg.lam, veto_threshold=cfg.risk_cap)
     return move
@@ -293,6 +314,14 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     # filter both admitted the fog-queen mass that killed us AND banned good
     # moves over spurious slivers. Only clearly-suicidal moves (> risk_cap)
     # are excluded outright, unless everything is (then keep the least bad).
+    if not worlds:
+        # Tracker desync edge: no boards to score — any legal move, instantly
+        # (audit #7: an empty world list used to ZeroDivisionError -> forfeit).
+        return legal_moves[0].uci(), {
+            'fallback': legal_moves[0].uci(), 'completed_rounds': 0,
+            'rounds': [], 'cpp': searcher is not None,
+            'risk': {'floor': 0.0, 'allowed': len(legal_moves),
+                     'legal': len(legal_moves)}}
     risk_mass, risk_info = move_risk(worlds, legal_moves, side,
                                      log_weights=log_weights,
                                      epsilon_veto=cfg.epsilon_veto, rng=rng,
@@ -326,7 +355,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 penalties[mv] += cp
 
     fallback = pimc_fallback(worlds, allowed, side, cfg, evals['truth'], rng,
-                             log_weights=log_weights, penalties=penalties)
+                             log_weights=log_weights, penalties=penalties,
+                             deadline=deadline, now=now)
     incumbent = fallback
     last_round = None
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
@@ -398,14 +428,27 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     if (cfg.deep_topk > 0 and diag['completed_rounds'] > 0
             and now() < deadline):
         candidates, values, agg_weights, picked = last_round
-        order = np.argsort(-(np.asarray(values) @ agg_weights))
-        ranked = [candidates[int(i)] for i in order]
+
+        def rank_by_choose_aggregate(moves, matrix):
+            # Audit #4: rank with the SAME aggregate choose() optimizes
+            # ((1-lam)*weighted mean + lam*worst world), not the raw mean —
+            # otherwise the just-chosen incumbent can drop out of the set.
+            matrix = np.asarray(matrix)
+            agg = (1.0 - cfg.lam) * (matrix @ agg_weights) \
+                + cfg.lam * matrix.min(axis=1)
+            return [moves[int(i)] for i in np.argsort(-agg)]
+
+        ranked = rank_by_choose_aggregate(candidates, values)
+        incumbent_move = next((mv for mv in candidates
+                               if mv.uci() == incumbent), None)
         schedule = (cfg.deep_schedule if searcher is not None
                     else ((cfg.deep_topk, 0),))
         for topk, depth in schedule:
             if now() >= deadline or not ranked:
                 break
-            deep = ranked[:topk]
+            deep = list(ranked[:topk])
+            if incumbent_move is not None and incumbent_move not in deep:
+                deep[-1] = incumbent_move  # the champion always defends
             deep_values = np.zeros((len(deep), len(picked)))
             aborted = False
             for wi, world in enumerate(picked):
@@ -417,7 +460,17 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                         x2 = world.copy(stack=False)
                         if world.is_pseudo_legal(move):
                             x2.push(move)
-                            value = searcher(x2, side, depth)
+                            if cfg.belief == 'naive':
+                                # Audit #5: keep N's opponent model in the
+                                # deep stages too (at this stage's depth).
+                                from dataclasses import replace as dc_replace
+                                from bot.cpp_search import cpp_eval
+                                from bot.opp_view import naive_mixed_value
+                                value = naive_mixed_value(
+                                    x2, side, dc_replace(cfg, search_depth=depth),
+                                    searcher, cpp_eval)
+                            else:
+                                value = searcher(x2, side, depth)
                         else:
                             value = 0.0
                     else:
@@ -431,12 +484,26 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=agg_weights, lam=cfg.lam,
                                        veto_threshold=cfg.risk_cap)
+            if choice_diag['all_vetoed'] and (incumbent_move is None
+                                              or incumbent_move not in deep):
+                # Every deep candidate revealed a king loss and the current
+                # incumbent was NOT among them — don't trade a verified move
+                # for the least-bad of a dying set. (When the incumbent IS in
+                # the set — the normal case, it is force-included — adopt:
+                # it was compared on equal footing and choose() already
+                # picked the least-bad, which may be a SAFER move than the
+                # incumbent. Regression vclbq6fj ply 51 guards this: the
+                # incumbent itself is one of the dying moves there.)
+                diag['rounds'].append({'deep': depth, 'm': len(deep),
+                                       'move': None, 'rejected': 'all_vetoed'})
+                break
             incumbent = move
+            incumbent_move = next((mv for mv in deep
+                                   if mv.uci() == incumbent), incumbent_move)
             diag['completed_rounds'] += 1
             diag['rounds'].append({'deep': depth, 'k': len(picked),
                                    'm': len(deep), 'move': move,
                                    'vetoed': choice_diag['vetoed']})
-            reorder = np.argsort(-(deep_values @ agg_weights))
-            ranked = [deep[int(i)] for i in reorder]
+            ranked = rank_by_choose_aggregate(deep, deep_values)
 
     return incumbent, diag
