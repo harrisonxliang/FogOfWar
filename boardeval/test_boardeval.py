@@ -17,6 +17,7 @@ from referee import FowBoard
 import boardeval.weighting as weighting
 from boardeval.decide import (LOSS_SCORE, LOSS_SCORE_TANH, aggregate, choose,
                               losing_mass, veto_mass_full_s)
+from boardeval.evaluator import endgame_terms as _endgame_terms  # noqa: F401
 from boardeval.evaluator import (WIN, fog_terms, material_eval, tanh_eval,
                                  terminal_score)
 from boardeval.reply import mix_with_clairvoyant, to_distribution
@@ -268,6 +269,31 @@ def test_fog_terms_hidden_attacker():
     print('ok: fog terms (hidden-attacker penalty toggles with visibility)')
 
 
+def test_endgame_terms():
+    import chess
+    from referee import FowBoard
+
+    def board(pieces, turn=chess.WHITE):
+        b = FowBoard(None)
+        for name, sym in pieces.items():
+            b.set_piece_at(chess.parse_square(name), chess.Piece.from_symbol(sym))
+        b.turn = turn
+        b.castling_rights = 0
+        return b
+
+    # Active, centralized king beats a cornered one in a K+R endgame.
+    active = material_eval(board({'e4': 'K', 'a1': 'R', 'e6': 'k'}), chess.WHITE)
+    passive = material_eval(board({'h1': 'K', 'a8': 'R', 'e6': 'k'}), chess.WHITE)
+    assert active > passive, f'active king must score higher: {active} vs {passive}'
+    # Silent in the opening (full material), and perfectly side-symmetric.
+    opening = FowBoard()
+    assert abs(_endgame_terms(opening, chess.WHITE)) < 1e-9
+    eg = board({'e4': 'K', 'a1': 'R', 'e6': 'k'})
+    assert abs(_endgame_terms(eg, chess.WHITE)
+               + _endgame_terms(eg, chess.BLACK)) < 1e-9
+    print('ok: endgame terms reward king activity, silent in opening, symmetric')
+
+
 if __name__ == '__main__':
     test_aggregate_lambda()
     test_veto_all_fallback()
@@ -283,4 +309,5 @@ if __name__ == '__main__':
     test_terminal_precedence_and_tanh()
     test_eval_mirror_symmetry()
     test_fog_terms_hidden_attacker()
+    test_endgame_terms()
     print('all boardeval tests passed')

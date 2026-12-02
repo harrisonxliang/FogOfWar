@@ -550,6 +550,21 @@ const double S_RING[4] = {12, 8, 4, 0};  // centrality for N/B, center ring out
 const u64 S_CENTER = bit(27) | bit(28) | bit(35) | bit(36);  // d4 e4 d5 e5
 const double S_CENTER_PAWN = 14, S_UNDEVELOPED = 18;
 const double S_PASSED[8] = {0, 0, 10, 20, 35, 60, 100, 0};
+// Endgame terms — mirror boardeval.evaluator exactly (differential-tested).
+const double S_EG_PHASE = 1300, S_KING_CENTER = 9, S_KING_PROX = 6,
+             S_ROOK_OPEN = 16, S_ROOK_CUT = 20;
+inline int center_dist(int coord) { return std::min(std::abs(coord - 3), std::abs(coord - 4)); }
+inline int king_center(int s) { return -(center_dist(file_of(s)) + center_dist(rank_of(s))); }
+inline int chebyshev(int a, int b) {
+    return std::max(std::abs(file_of(a) - file_of(b)), std::abs(rank_of(a) - rank_of(b)));
+}
+inline double nonpawn_material(const World& w, int c) {
+    u64 occ = w.occ[c];
+    return S_PIECE[KNIGHT] * popcnt(w.bb[KNIGHT] & occ)
+         + S_PIECE[BISHOP] * popcnt(w.bb[BISHOP] & occ)
+         + S_PIECE[ROOK] * popcnt(w.bb[ROOK] & occ)
+         + S_PIECE[QUEEN] * popcnt(w.bb[QUEEN] & occ);
+}
 u64 S_PASSED_MASK[2][64];  // [color][sq]: own+adjacent files strictly ahead
 
 struct STables {
@@ -629,6 +644,29 @@ double s_eval(const World& w, int side, bool fog) {
     const int their_king = lsb(w.bb[KING] & w.occ[!side]);
     score -= 25.0 * popcnt(attackers_bb(w, our_king, !side));
     score += 25.0 * popcnt(attackers_bb(w, their_king, side));
+    // Endgame: king activity + rook activity, weighted by how far into the
+    // endgame we are (mirror boardeval.evaluator.endgame_terms).
+    for (int c = 0; c <= 1; c++) {
+        const double sign = (c == side) ? 1.0 : -1.0;
+        const double enemy_np = nonpawn_material(w, !c);
+        const double phase = std::max(0.0, std::min(1.0,
+            (S_EG_PHASE - enemy_np) / S_EG_PHASE));
+        if (phase <= 0.0) continue;
+        const int king = lsb(w.bb[KING] & w.occ[c]);
+        const int ek = lsb(w.bb[KING] & w.occ[!c]);
+        double act = S_KING_CENTER * king_center(king);
+        if (nonpawn_material(w, c) > enemy_np)
+            act += S_KING_PROX * (7 - chebyshev(king, ek));
+        score += sign * phase * act;
+        const u64 own_pawns = w.bb[PAWN] & w.occ[c];
+        for (u64 r = w.bb[ROOK] & w.occ[c]; r; r &= r - 1) {
+            int s = lsb(r);
+            u64 file_mask = 0x0101010101010101ULL << file_of(s);
+            if (!(own_pawns & file_mask)) score += sign * phase * S_ROOK_OPEN;
+            if (file_of(s) == file_of(ek) || rank_of(s) == rank_of(ek))
+                score += sign * phase * S_ROOK_CUT;
+        }
+    }
     if (fog) {
         const u64 vis[2] = {vision(w, 0), vision(w, 1)};
         for (int c = 0; c <= 1; c++) {

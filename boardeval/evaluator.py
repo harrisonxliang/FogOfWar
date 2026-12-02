@@ -60,6 +60,69 @@ def _passed_masks():
 
 
 PASSED_MASKS = _passed_masks()
+# Endgame terms (v6, after y5denfa4: a won K+N+2P vs K+R+2P was thrown away by
+# aimless king shuffles — the eval scored every quiet king move the same).
+# These activate as the enemy's non-pawn material falls, so the opening and
+# middlegame are untouched. Mirrored EXACTLY in the C++ kernel (s_eval);
+# bot/test_cpp_search.py proves the mirror.
+ENDGAME_PHASE_CP = 1300          # enemy non-pawn material below this -> full weight
+KING_CENTER_CP = 9               # per unit of centrality, scaled by phase
+KING_PROXIMITY_CP = 6            # per step closer to the enemy king (attacker)
+KING_EXPOSED_CP = 6              # per open-ish square around our king, few pieces
+ROOK_OPEN_FILE_CP = 16          # rook on a file with no friendly pawn
+ROOK_KING_CUT_CP = 20           # rook shares rank/file with the enemy king
+# King centrality: distance to the nearest centre square (d/e 4/5), 0 at a
+# centre square up to 6 in a corner, NEGATED so centre is best. file/rank in
+# {0..7}; centre is 3 or 4, so min-distance-to-{3,4} is in {0..3}.
+def _center_dist(coord):
+    return min(abs(coord - 3), abs(coord - 4))
+KING_CENTER = [-(_center_dist(s & 7) + _center_dist(s >> 3)) for s in range(64)]
+
+
+def _nonpawn_material(board, color):
+    occ = board.occupied_co[color]
+    return (PIECE_VALUES[chess.KNIGHT] * (board.knights & occ).bit_count()
+            + PIECE_VALUES[chess.BISHOP] * (board.bishops & occ).bit_count()
+            + PIECE_VALUES[chess.ROOK] * (board.rooks & occ).bit_count()
+            + PIECE_VALUES[chess.QUEEN] * (board.queens & occ).bit_count())
+
+
+def _chebyshev(a, b):
+    return max(abs((a & 7) - (b & 7)), abs((a >> 3) - (b >> 3)))
+
+
+def endgame_terms(board, side):
+    """King activity + rook activity, weighted by how deep into the endgame we
+    are. Symmetric in the two colors; from `side`'s perspective."""
+    total = 0.0
+    for color, sign in ((side, 1.0), (not side, -1.0)):
+        enemy = not color
+        # Phase: 0 in the opening, 1.0 once the enemy has only king+pawns.
+        enemy_np = _nonpawn_material(board, enemy)
+        phase = max(0.0, min(1.0, (ENDGAME_PHASE_CP - enemy_np) / ENDGAME_PHASE_CP))
+        if phase <= 0.0:
+            continue
+        king = board.king(color)
+        ek = board.king(enemy)
+        # Centralize our king, and march it toward the enemy king (the engine
+        # of every K+major mate). Proximity only when WE are the heavier side.
+        act = KING_CENTER_CP * KING_CENTER[king]
+        if _nonpawn_material(board, color) > enemy_np:
+            act += KING_PROXIMITY_CP * (7 - _chebyshev(king, ek))
+        total += sign * phase * act
+        # Rook activity: open files and cutting off the enemy king.
+        rooks = board.rooks & board.occupied_co[color]
+        own_pawns = board.pawns & board.occupied_co[color]
+        r = rooks
+        while r:
+            sq = (r & -r).bit_length() - 1
+            r &= r - 1
+            file_mask = 0x0101010101010101 << (sq & 7)
+            if not (own_pawns & file_mask):
+                total += sign * phase * ROOK_OPEN_FILE_CP
+            if (sq & 7) == (ek & 7) or (sq >> 3) == (ek >> 3):
+                total += sign * phase * ROOK_KING_CUT_CP
+    return total
 
 # Minor-piece centralization (tiny PST): bonus by Chebyshev ring from center.
 _RING_BONUS = (12, 8, 4, 0)  # center 2x2, next ring, next, rim
@@ -170,6 +233,7 @@ def material_eval(board: chess.Board, side: chess.Color, fog: bool = False) -> f
     # Latent danger: enemy attackers bearing on our king's square (and ours on theirs).
     score -= 25 * len(board.attackers(not side, board.king(side)))
     score += 25 * len(board.attackers(side, board.king(not side)))
+    score += endgame_terms(board, side)
     if fog:
         score += fog_terms(board, side)
     return score
