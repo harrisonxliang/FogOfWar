@@ -176,6 +176,13 @@ def main():
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)
+        if weighter is not None and hasattr(weighter, 'record_move'):
+            try:
+                weighter.record_move(uci)  # capmark ViewTracker needs our moves
+            except Exception as error:
+                print(f'[bot] belief record_move failed ({error}); weighting OFF',
+                      file=sys.stderr, flush=True)
+                weighter = None
         recent_ucis = (recent_ucis + [uci])[-4:]
         repeat_counts[(last_observation, uci)] = \
             repeat_counts.get((last_observation, uci), 0) + 1

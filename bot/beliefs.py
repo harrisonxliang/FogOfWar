@@ -114,8 +114,69 @@ class BeliefWeighter:
         return boards, self.score_boards(boards), {'total': total, 'scored': len(boards)}
 
 
+class CapmarkWeighter:
+    """P1's arena30k capture-mark model (belief/, PR #1) as the live weighter.
+
+    Same interface as BeliefWeighter plus record_move(uci) — the ViewTracker
+    needs our own moves to type capture marks. Scoring is ONE batch-1
+    marginals() pass ([64, 7] probs over {empty-of-enemy, enemy P..K} by
+    ORIGINAL square) and a numpy gather over each world's enemy pieces on
+    our unseen squares — faster than the boardgen path, and the model is
+    trained on 19k real arena games (belief/results/RESULTS.md)."""
+
+    def __init__(self, onnx_path, side: bool, threads: int = 2):
+        from belief.features import ViewTracker
+        from belief.sampler import DiffusionBelief
+        self.side = side
+        self.tracker = ViewTracker(viewer_is_white=side, capture_marks=True)
+        self.belief = DiffusionBelief(str(onnx_path), threads=threads)
+        self.belief.warmup(batch=8, T=1)
+
+    def observe(self, observation_text: str) -> None:
+        self.tracker.observe(observation_text)
+
+    def record_move(self, uci: str) -> None:
+        self.tracker.own_move(uci)
+
+    def score_boards(self, boards) -> np.ndarray:
+        view = self.tracker.features()
+        probs = self.belief.marginals(view)  # [64, 7], original squares
+        log_probs = np.log(np.maximum(probs, 1e-12))
+        unseen = np.array([i for i, ch in enumerate(view.obs) if ch == '?'],
+                          dtype=np.int64)
+        if len(unseen) == 0:
+            return np.zeros(len(boards))
+        classes = np.stack([classes_from_board(b) for b in boards])
+        if self.side:   # we are white: enemy classes 6..11 -> 1..6
+            enemy = np.where((classes >= 6) & (classes < 12), classes - 5, 0)
+        else:           # we are black: enemy classes 0..5 -> 1..6
+            enemy = np.where(classes < 6, classes + 1, 0)
+        return log_probs[unseen[None, :], enemy[:, unseen]].sum(axis=1) \
+            .astype(np.float64)
+
+    def score_worlds(self, worlds, rng, max_scored: int = 1536):
+        total = len(worlds)
+        if total == 0:
+            return [], None, {'total': 0, 'scored': 0}
+        if total <= max_scored:
+            indices = range(total)
+        else:
+            rest = rng.choice(np.arange(1, total), size=max_scored - 1,
+                              replace=False)
+            indices = [0] + sorted(int(i) for i in rest)
+        boards = [worlds[i] for i in indices]
+        if len(boards) < 2:
+            return boards, None, {'total': total, 'scored': len(boards)}
+        return boards, self.score_boards(boards), \
+            {'total': total, 'scored': len(boards)}
+
+
 def make_weighter(onnx_path, side: bool):
-    """BeliefWeighter or None — a missing model/runtime must not kill the bot."""
+    """A weighter or None — a missing model/runtime must not kill the bot.
+
+    Backend is detected from the ONNX input signature (path-independent, so
+    the staged default path can carry either model): 'planes' = boardgen
+    BeliefWeighter; 'cur'/'xt' = belief/ CapmarkWeighter."""
     try:
         path = Path(onnx_path)
         if not path.is_absolute():
@@ -124,7 +185,14 @@ def make_weighter(onnx_path, side: bool):
             print(f'[bot] belief model not found at {path}; weighting OFF',
                   file=sys.stderr, flush=True)
             return None
-        return BeliefWeighter(path, side)
+        import onnxruntime as ort
+        probe = ort.InferenceSession(str(path),
+                                     providers=['CPUExecutionProvider'])
+        names = {i.name for i in probe.get_inputs()}
+        del probe
+        if 'planes' in names:
+            return BeliefWeighter(path, side)
+        return CapmarkWeighter(path, side)
     except Exception as error:  # onnxruntime missing, bad file, ...
         print(f'[bot] belief model load failed ({error}); weighting OFF',
               file=sys.stderr, flush=True)

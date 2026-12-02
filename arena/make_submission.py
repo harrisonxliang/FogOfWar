@@ -21,7 +21,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 TOP_FILES = ['referee.py', 'uniform_random.py']
-PACKAGES = ['bot', 'boardeval', 'boardgen', 'tracker']
+PACKAGES = ['bot', 'boardeval', 'boardgen', 'tracker', 'belief']
 SKIP_PREFIXES = ('test_', 'check_')  # tests/harnesses don't ship
 
 

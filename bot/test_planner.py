@@ -372,6 +372,33 @@ def _random_midgames(rng, count):
     return out
 
 
+def test_capmark_weighter_truth_ranking():
+    # P1's arena30k model through the bot adapter: backend auto-detected from
+    # the ONNX signature, and the TRUE position must outscore an absurd one.
+    from referee import observation
+    from bot.beliefs import CapmarkWeighter, make_weighter
+    path = Path(__file__).resolve().parent.parent / 'belief' / 'B_capmark_int8.onnx'
+    if not path.exists():
+        print('skip: capmark model not present')
+        return
+    weighter = make_weighter(path, chess.WHITE)
+    assert isinstance(weighter, CapmarkWeighter), 'signature detection failed'
+    board = start_world()
+    weighter.observe(observation(board, chess.WHITE))
+    truth = board.copy(stack=False)
+    weird = board.copy(stack=False)
+    weird.remove_piece_at(chess.D8)  # queen already developed at ply 0
+    weird.set_piece_at(chess.A5, chess.Piece.from_symbol('q'))
+    scores = weighter.score_boards([truth, weird])
+    assert scores[0] > scores[1], f'truth must outrank absurdity: {scores}'
+    # And the v2 boardgen model still routes to the old backend.
+    from bot.beliefs import BeliefWeighter
+    v2 = make_weighter('checkpoints/v2/belief.onnx', chess.WHITE)
+    assert isinstance(v2, BeliefWeighter)
+    print(f'ok: capmark adapter ranks truth (scores {scores[0]:.1f} vs '
+          f'{scores[1]:.1f}); backend detection routes both models')
+
+
 def test_stub_world_always_has_both_kings():
     # Regression: kings hide all game, so the enemy king is often absent from
     # a last-seen reconstruction. A world with no enemy king evaluates +WIN
@@ -426,6 +453,7 @@ if __name__ == '__main__':
     test_depth2_sees_hanging_queen_recovery_difference()
     test_extra_penalties_steer_choice()
     test_ghost_board_and_naive_value()
+    test_capmark_weighter_truth_ranking()
     test_stub_world_always_has_both_kings()
     test_fallback_veto()
     print('all planner tests passed')
