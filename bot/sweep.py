@@ -52,8 +52,8 @@ def match(white_argv, black_argv, games, base, inc):
 GRID = {
     'risk_penalty': [20000.0, 35000.0],
     'lam': [0.2, 0.35],
-    'tau': [150.0, 90.0],
 }
+_DEFAULTS = {'risk_penalty': 20000.0, 'lam': 0.2}
 
 
 def configs():
@@ -61,9 +61,8 @@ def configs():
     keys = list(GRID)
     for combo in itertools.product(*GRID.values()):
         override = dict(zip(keys, combo))
-        # skip the combo equal to defaults (that's the control)
-        if override == {'risk_penalty': 20000.0, 'lam': 0.2, 'tau': 150.0}:
-            continue
+        if override == _DEFAULTS:
+            continue  # that's the control
         yield override
 
 
