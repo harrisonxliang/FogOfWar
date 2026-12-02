@@ -374,3 +374,17 @@ reality), i.e. the self-play miscalibration — addressed by the real-replay
 retrain, not by risk_penalty (40k experiment: no effect, penalties cancel
 symmetrically). Keep: killer-world augmentation (honest pricing), 20k penalty
 until the X1 sweep on real replays.
+
+## Dec 3 — method C (diffusion opponent) A/B result
+C vs A self-play 16 games: 8-8 (score 0.500). The thesis WORKS (opponent
+samples diffusion belief boards, C diverges from A on real positions) but does
+NOT beat A head-to-head: diffusion sampling is expensive (~3 plies of lost
+depth, rounds 1 vs 4), which exactly cancels the better opponent model when
+both bots are fog-blind. Self-play is the wrong test anyway — C's edge is
+attacking opponents who can't see our pieces; needs a real-arena A/B.
+To make C net-positive: sample once/turn + cache (not per-candidate), or
+gate C to only fog-attack-relevant moves. Committed as research config
+(3a92963) — directly powers X1 (method A vs C on real replays = the graded
+deliverable). Sweep: lam=0.35 and risk_penalty=35k each 13-11 vs default
+(within noise at 24 games); eval dials near-tuned, gains are in the belief
+model (capmark 0.613->0.402) and cadence, not search/eval constants.
