@@ -32,6 +32,21 @@ import numpy as np
 ILLEGAL = -1e300
 _LIB = None
 _TRIED = False
+# Running cost estimate (seconds per world x move pair), used by the planner to
+# size the full-set pass to a fraction of the move budget. Starts at the dev-box
+# figure and tracks the machine it runs on (the arena box is 2-3x slower).
+_SEC_PER_PAIR = 45e-6
+
+
+def sec_per_pair() -> float:
+    return _SEC_PER_PAIR
+
+
+def _note_cost(seconds: float, pairs: int) -> None:
+    global _SEC_PER_PAIR
+    if pairs >= 300 and seconds > 0:
+        obs = min(500e-6, max(10e-6, seconds / pairs))
+        _SEC_PER_PAIR = 0.5 * _SEC_PER_PAIR + 0.5 * obs
 
 
 def _lib():
@@ -136,6 +151,7 @@ class BreadthPass:
         self.b_full = weighted_breadth(matrix, p)
         self.n_full = len(boards)
         self.seconds = time.perf_counter() - t0
+        _note_cost(self.seconds, len(boards) * len(self.moves))
         self.ok = True
 
     def correction(self, candidates, picked, agg_weights):

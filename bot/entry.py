@@ -42,6 +42,19 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 MOVE_CAP = 6.0
 
 
+def set_endgame_terms(on: bool) -> None:
+    """Mirror configs.endgame_terms into the Python evaluator and the kernel."""
+    try:
+        import boardeval.evaluator as evaluator
+        evaluator.ENDGAME_ON = bool(on)
+        from bot.cpp_search import _get
+        lib = _get()
+        if lib is not None and hasattr(lib, 'ft_set_endgame'):
+            lib.ft_set_endgame(1 if on else 0)
+    except Exception:
+        pass
+
+
 def budget_for(remaining: float, increment: float) -> float:
     """Time manager v2: the arena bot was BANKING time (median 109 s left at
     game end) while finishing zero planner rounds — spend it. Spread the base
@@ -140,6 +153,7 @@ def main():
 
     tracker_seconds = 0.0  # spent on observations since our last move
     recent_ucis = []  # our last few moves, for the oscillation discourager
+    set_endgame_terms(cfg.endgame_terms > 0)
     repeat_counts = {}  # (observation, uci) -> times played (draw steering)
     last_value = 0.0    # planner's aggregate value of our last move (cp)
     last_observation = ''

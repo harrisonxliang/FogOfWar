@@ -85,6 +85,10 @@ class PlannerConfig:
     breadth: float = 1.0
     breadth_worlds: int = 512
     breadth_budget_frac: float = 0.2
+    # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
+    # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
+    # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
+    endgame_terms: float = 0.0
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).

@@ -258,7 +258,10 @@ def test_fog_terms_hidden_attacker():
     board.turn = chess.WHITE
     board.castling_rights = 0
     assert terminal_score(board, chess.WHITE) is None
-    assert abs(fog_terms(board, chess.WHITE) - (-48.0)) < 1e-9
+    # Exposure (Dec 3): white sees only a2/b1/b2/h3/h4, so the king's open
+    # rook rays hold 12 unseen squares (a3-a8 incl. the rook, c1-h1) -> -12 each.
+    from boardeval.evaluator import EXPOSURE_CP
+    assert abs(fog_terms(board, chess.WHITE) - (-48.0 - 12 * EXPOSURE_CP)) < 1e-9
     assert material_eval(board, chess.WHITE, fog=True) \
         < material_eval(board, chess.WHITE, fog=False)
     # Make the rook visible (adjacent to the king): no HIDDEN attacker left.
@@ -272,6 +275,8 @@ def test_fog_terms_hidden_attacker():
 def test_endgame_terms():
     import chess
     from referee import FowBoard
+    import boardeval.evaluator as _ev
+    _ev.ENDGAME_ON = True  # the terms are OFF by default (configs.endgame_terms)
 
     def board(pieces, turn=chess.WHITE):
         b = FowBoard(None)
@@ -292,6 +297,7 @@ def test_endgame_terms():
     assert abs(_endgame_terms(eg, chess.WHITE)
                + _endgame_terms(eg, chess.BLACK)) < 1e-9
     print('ok: endgame terms reward king activity, silent in opening, symmetric')
+    _ev.ENDGAME_ON = False
 
 
 if __name__ == '__main__':

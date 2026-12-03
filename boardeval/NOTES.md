@@ -445,3 +445,46 @@ worlds get sampled. Two causes, both now addressed:
    mismatches on 152 pairs. Never touches king-loss/win entries (veto intact).
 A/B (T=3 + breadth vs T=1, no breadth; both hybrid SF; 60+1 x16) running:
 local_games/temp_breadth. Time manager v3 (6 s cap) is in both.
+Cross-checks: 20 OTHER teams' replays (any side's observations) give the same
+curve — capmark T=1 +0.16 nats over uniform, T=2 +0.99, T=3 +1.01, T=5 +0.82;
+checkpoints/v2 on our games: T=1 -0.30, T=3 +0.71. So T=3 is robust across data
+and models, and the v8->v9 model swap did NOT cause v9's 0-8.
+With T=3 + breadth: 6jt1yjsi ply 12 Nxd5 is out of the top 3 under all seeds
+(h2h4/b2b3 chosen); rlkq4lbn ply 49 at the arena's 3.4 s budget plays e6e5/a7a5
+under all seeds (Qf6 gone). v9 kill table (8 losses): every king fell to a HIDDEN
+piece (rook/queen/knight); no centralisation pattern distinguishes v9 from v8.
+
+## Dec 3 night — v8 vs v9 (9-5 vs 0-8): the endgame terms are switched OFF
+v8 = d75f2ba (capmark backend). v9 added: endgame terms (7f78924, Python+C++),
+their gate + low-|S| cap (7396c8d), -O3 build, method C code (inactive for A),
+crash fix, MVV-LVA (bit-identical), delta pruning (99.1% same root move). The
+only unvalidated eval change is the endgame terms (king centralisation / march
+toward the enemy king / rook activity when the enemy's non-pawn material < 1300).
+Stockfish now owns endgame technique in the rounds and deep stage, so the terms
+only remain in the shortlist/reply eval, the breadth pass and the kernel
+fallback, where they add unvalidated noise. configs.endgame_terms = 0 (runtime
+switch mirrored Python/C++ via ft_set_endgame; --cfg endgame_terms=1 to test).
+Delta pruning stays: it only shapes the breadth pass and the SF-dead fallback.
+Breadth pass cost estimate made adaptive (EMA of measured s/pair): under CPU
+contention the fixed 45 us/pair under-estimated 2-3x (969 ms of a 3 s budget).
+
+## Dec 3 night — king EXPOSURE term (user's ask: "penalize pieces not protecting the king")
+In fog chess a king is not protected by defenders (a captured king ends the game,
+there is no recapture) but by VISION over the lines to it: an attacker arriving
+on a square we see is vetoed by the risk filter, one arriving on a square we do
+not see kills. All eight v9 kings fell to hidden rooks/queens/knights.
+Measure: exposure = # unseen squares from which an enemy piece could attack the
+king now or next move = unseen knight squares + unseen open ray squares up to and
+including the first blocker, each gated on the enemy still owning that piece type.
+Corpus fit (scratchpad exposure.py; 1406 decisive arena games, 211k position-side
+samples, any team, any side): P(own king captured within 6 plies) by exposure
+0-2: 1.6%, 3-5: 7.6%, 6-8: 16.6%, 9-12: 30.2%, 13+: 45%. Controlling for
+material (|diff| <= 2 pawns): 0.9% -> 3.3% -> 6.0% -> 9.0%. Logistic with
+material: logit = -4.23 + 0.169*exposure - 0.173*matdiff => odds x1.18 per
+unseen square; one square ~ one pawn in snipe odds. Weight: 12 cp/square
+(~3.4% sustained game loss-prob per unit ~ 15 cp near equality; conservative;
+tune in the arena). Symmetric (their exposure from THEIR vision is our bonus =
+the fog-attack incentive). Lives in evaluator.fog_terms + C++ s_eval fog block
+(mirrored; bitboard form verified equal to the ray-walk measure on 600 random
+position-colour pairs), so it reaches the SF hybrid (SF cp + fog_terms), the
+kernel leaves, and the breadth pass alike.

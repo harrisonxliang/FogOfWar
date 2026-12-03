@@ -66,6 +66,10 @@ PASSED_MASKS = _passed_masks()
 # middlegame are untouched. Mirrored EXACTLY in the C++ kernel (s_eval);
 # bot/test_cpp_search.py proves the mirror.
 ENDGAME_PHASE_CP = 1300          # enemy non-pawn material below this -> full weight
+# Runtime switch (Dec 3): the terms shipped only in arena v9 (0-8; v8 without
+# them 9-5) and Stockfish now handles endgames in the planner. Mirrored in the
+# C++ kernel via ft_set_endgame; set from configs.endgame_terms by entry.py.
+ENDGAME_ON = False
 KING_CENTER_CP = 9               # per unit of centrality, scaled by phase
 KING_PROXIMITY_CP = 6            # per step closer to the enemy king (attacker)
 KING_EXPOSED_CP = 6              # per open-ish square around our king, few pieces
@@ -97,6 +101,8 @@ def endgame_terms(board, side):
     # Cheap gate (v7.1): if BOTH sides are still above the phase threshold the
     # result is 0 — skip the machinery (it was ~doubling eval cost at every
     # middlegame leaf, starving the search to rounds=1 on the arena box).
+    if not ENDGAME_ON:
+        return 0.0
     np_w = _nonpawn_material(board, chess.WHITE)
     np_b = _nonpawn_material(board, chess.BLACK)
     if np_w >= ENDGAME_PHASE_CP and np_b >= ENDGAME_PHASE_CP:
@@ -142,6 +148,13 @@ CENTRALITY = [
 # a key piece inside their view is plannable-against (the hiding-move signal).
 HIDDEN_ATTACKER_CP = 40
 SEEN_KEY_PIECE_CP = 8
+# King exposure (Dec 3): unseen squares from which an enemy piece could attack
+# the king now or next move (knight squares; open ray squares up to and including
+# the first blocker), gated on the enemy owning that piece type. Fitted on 1406
+# arena games: P(king captured within 6 plies) 1.6% at 0-2 squares, 7.6% at 3-5,
+# 16.6% at 6-8, 30% at 9-12 (even material: 0.9% -> 3.3% -> 6.0% -> 9.0%);
+# logistic odds x1.18 per square after controlling for material.
+EXPOSURE_CP = 12
 KEY_PIECES = {chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN, chess.KING}
 
 
@@ -189,7 +202,22 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
         key_bb = ((board.knights | board.bishops | board.rooks | board.queens
                    | board.kings) & board.occupied_co[color])
         seen = (key_bb & enemy_mask).bit_count()
-        total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen)
+        # exposure: squares we do not see from which they could hit the king
+        unseen = ~own_mask & chess.BB_ALL
+        them = board.occupied_co[not color]
+        occ = board.occupied
+        exposure = 0
+        if board.knights & them:
+            exposure += (chess.BB_KNIGHT_ATTACKS[king] & unseen).bit_count()
+        if (board.rooks | board.queens) & them:
+            ortho = (chess.BB_RANK_ATTACKS[king][occ & chess.BB_RANK_MASKS[king]]
+                     | chess.BB_FILE_ATTACKS[king][occ & chess.BB_FILE_MASKS[king]])
+            exposure += (ortho & unseen).bit_count()
+        if (board.bishops | board.queens) & them:
+            diag = chess.BB_DIAG_ATTACKS[king][occ & chess.BB_DIAG_MASKS[king]]
+            exposure += (diag & unseen).bit_count()
+        total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen
+                         - EXPOSURE_CP * exposure)
     return total
 
 

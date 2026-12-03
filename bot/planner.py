@@ -397,9 +397,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     bp = None
     if cfg.breadth > 0.0 and searcher is not None and len(worlds) > 1:
         try:
-            from bot.breadth import BreadthPass
+            from bot.breadth import BreadthPass, sec_per_pair
             cap = int(cfg.breadth_budget_frac * budget_s
-                      / (45e-6 * max(1, len(allowed))))
+                      / (sec_per_pair() * max(1, len(allowed))))
             cap = min(cfg.breadth_worlds, cap)
             if cap >= 32 and now() < deadline:
                 bp = BreadthPass(worlds, log_weights, allowed, side, max_worlds=cap)

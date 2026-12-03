@@ -39,6 +39,8 @@ def analyze(replay_path, side_name, targets, budget, method, score_cap,
     overrides = ({'eval_mode': 'stockfish', 'sf_path': stockfish}
                  if stockfish != 'off' else {})
     cfg = for_method(method, **overrides)
+    from bot.entry import set_endgame_terms
+    set_endgame_terms(cfg.endgame_terms > 0)
     tracker = make_tracker('exact', side, None, 0, 1.5)
     weighter = make_weighter(belief, side)
     rng = np.random.default_rng(seed)

@@ -551,6 +551,7 @@ const u64 S_CENTER = bit(27) | bit(28) | bit(35) | bit(36);  // d4 e4 d5 e5
 const double S_CENTER_PAWN = 14, S_UNDEVELOPED = 18;
 const double S_PASSED[8] = {0, 0, 10, 20, 35, 60, 100, 0};
 // Endgame terms — mirror boardeval.evaluator exactly (differential-tested).
+static bool S_ENDGAME_ON = false;  // mirror of evaluator.ENDGAME_ON (ft_set_endgame)
 const double S_EG_PHASE = 1300, S_KING_CENTER = 9, S_KING_PROX = 6,
              S_ROOK_OPEN = 16, S_ROOK_CUT = 20;
 inline int center_dist(int coord) { return std::min(std::abs(coord - 3), std::abs(coord - 4)); }
@@ -579,7 +580,7 @@ struct STables {
         }
     }
 } s_tables_init;
-const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8;
+const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12;  // mirror evaluator
 const int S_QDEPTH = 12;  // quiescence safety cap
 
 inline u64 attackers_bb(const World& w, int s, int by) {
@@ -650,7 +651,7 @@ double s_eval(const World& w, int side, bool fog) {
     // the phase factor is 0 for both colors, so skip the whole block — it was
     // costing 2x eval time (4.3->2.0 Mnode/s) at every middlegame leaf.
     const double np_w = nonpawn_material(w, WHITE), np_b = nonpawn_material(w, BLACK);
-    if (np_w < S_EG_PHASE || np_b < S_EG_PHASE)
+    if (S_ENDGAME_ON && (np_w < S_EG_PHASE || np_b < S_EG_PHASE))
     for (int c = 0; c <= 1; c++) {
         const double sign = (c == side) ? 1.0 : -1.0;
         const double enemy_np = (!c == WHITE) ? np_w : np_b;
@@ -681,7 +682,16 @@ double s_eval(const World& w, int side, bool fog) {
             const u64 key = (w.bb[KNIGHT] | w.bb[BISHOP] | w.bb[ROOK]
                              | w.bb[QUEEN] | w.bb[KING]) & w.occ[c];
             const int seen = popcnt(key & vis[!c]);
-            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen);
+            // King exposure (mirror evaluator.fog_terms): unseen squares from
+            // which an enemy piece could attack this king now or next move.
+            const u64 unseen = ~vis[c], them = w.occ[!c];
+            const u64 occ = w.occ[0] | w.occ[1];
+            int exposure = 0;
+            if (w.bb[KNIGHT] & them) exposure += popcnt(KNIGHT_ATT[king] & unseen);
+            if ((w.bb[ROOK] | w.bb[QUEEN]) & them) exposure += popcnt(ortho_att(king, occ) & unseen);
+            if ((w.bb[BISHOP] | w.bb[QUEEN]) & them) exposure += popcnt(diag_att(king, occ) & unseen);
+            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
+                             - S_EXPOSURE * exposure);
         }
     }
     return score;
@@ -837,6 +847,7 @@ FT_API void ft_stats(void* h, long long* out) {
 }
 
 // ---- search kernel exports (P3; board as the same 11-u64 field layout) ----
+FT_API void ft_set_endgame(int on) { S_ENDGAME_ON = on != 0; }
 FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {
     World w = from_fields(fields);
     return s_eval(w, side ? WHITE : BLACK, fog != 0);
