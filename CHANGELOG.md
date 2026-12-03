@@ -1,0 +1,44 @@
+# Change log — what changed, which part of the bot it belongs to, and the evidence
+
+Schema (the pipeline, in order each move):
+`Tracker` (consistent world set) -> `Belief` (weights over worlds) -> `Sampling`
+(which worlds/moves a round examines) -> `Evaluator` (value of a world after a
+move) -> `Search` (kernel / Stockfish depth) -> `Opponent model` (whose reply we
+assume) -> `Choice` (aggregation, risk veto, penalties) -> `Time` (budget per
+move) -> `Packaging` (ZIP, arena build). `Tooling` = diagnostics only.
+
+Evidence codes: ARENA = arena games; AB = local self-play A/B (16 games, SE 0.125:
+cannot resolve <10% effects); CORPUS = fitted/measured on the 31k arena replays;
+POS = reproduced on specific arena positions via bot/replay_debug.py; TEST = unit
+or differential suites.
+
+| Date | Ver | Component | Change | Evidence | Commit |
+|---|---|---|---|---|---|
+| Dec 2 | v3-v5 | Choice | Risk as value penalty + threat overhang; reversal discourager | ARENA losses vclbq6fj/zhgf2qgt diagnosed | ea47949 c650170 |
+| Dec 2 | v5 | Search | C++ alpha-beta + quiescence kernel (4.3 Mnodes/s), exact vs Python | TEST 636x2 evals, d1/d2 minimax | 1b986c4 |
+| Dec 2 | v7 | Evaluator | Endgame terms (king activity/proximity, rook activity) | one ARENA endgame (y5denfa4) | 7f78924 |
+| Dec 3 | v8 | Belief | CapmarkWeighter (P1's capture-mark model) as live backend | held-out log-loss 0.61 -> 0.40 | d75f2ba |
+| Dec 3 | - | Search | MVV-LVA ordering (bit-identical values, -27% nodes); delta pruning (-37% nodes, 99.1% same root move) | TEST node counts | d16c761 4242f0c |
+| Dec 3 | - | Choice | CRITICAL fix: method-C `ply` wiring crashed the bot at ply 0 | AB (0-6 was the crash) | cb844e9 |
+| Dec 3 | v10 | Evaluator | Stockfish 19 as per-world value; plain SF lost 7-9 to the kernel; + fog terms (hybrid) 8-7-1, first piece 11/16 vs 5/16 | AB | 43c898a 2f97f13 |
+| Dec 3 | v10 | Belief | Temperature 3 on capmark log-weights: T=1 is WORSE than uniform on the true board (-0.16 nats), T=3 +0.82 (ours) / +1.01 (20 other teams) | CORPUS (calibration, 582 + 20-game sets) | 8ba2adf |
+| Dec 3 | v10 | Sampling | Breadth control variate: full-world-set quiescence (C++ ft_qsearch_batch) corrects the 16-world sample; Nxd5 (6jt1yjsi) and Qf6 (rlkq4lbn) gone under all seeds | POS; AB temp+breadth 10-6 | 8ba2adf |
+| Dec 3 | v10 | Evaluator | King exposure: -12 cp per unseen square an enemy piece could attack the king from | CORPUS 1406 games: P(sniped<=6 plies) 1.6% -> 30% by exposure | 87d9be4 |
+| Dec 3 | v10 | Evaluator | Endgame terms OFF by default (only unvalidated v8->v9 change; v9 0-8 vs v8 9-5) | ARENA | 87d9be4 |
+| Dec 3 | v10 | Time | MOVE_CAP 6 s (moves 7-13 burned 10-12 s, moves 25+ starved; Qf6 loss was a 3.4 s budget) | ARENA profile of 8 games | 3113886 |
+| Dec 3 | v10 | Choice | Draw steering: repetition becomes a bonus when our own value < -300 cp | AB (half point in g08) | 2f97f13 |
+| Dec 3 | v10 | Packaging | Stockfish Linux binary staged with exec bit; Linux dry run under WSL | TEST (WSL game) | 43c898a |
+| Dec 3 | v10 | Tooling | replay_debug --seed / --stockfish / --tracker-budget; A/B harness saving replays; corpus scripts | - | various |
+| Dec 3 | v11 | Evaluator | Queen exposure -6 cp/unseen attack square | CORPUS 1492 games: hidden queen loss 0.44% -> 1.5-2% | 556922e |
+| Dec 3 | v11 | Sampling | Threat-aware round-1 shortlist: union with top-m by breadth B_full (visible pawn on d7 / Bxc2 loss) | POS (bhfup82p) | 928a1f4 |
+| Dec 3 | v11 | Time | MOVE_CAP 7.5 s (v10 ended games with 70-140 s unused) | ARENA v10 profile | 556922e |
+
+## Arena record by version
+v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 9-5 · v9 0-8 · v10 35-45 (Elo 1360 -> 1446)
+
+## In progress (Dec 3 night) — see bottom entries as they land
+1. Choice: win-probability aggregation (sigmoid of cp, scale fitted on CORPUS material-lead -> result).
+2. Belief: plausibility prior = opponent-view kernel eval / T2 on top of capmark/T1 (fit on CORPUS).
+3. Belief: opening position-frequency prior from the corpus for plies <= 16.
+4. Opponent model: their best reply on the board THEY can see (Stockfish), beta-mixed with clairvoyant.
+5. Opponent model: fingerprint the opponent from early observations -> per-opponent opening prior.
