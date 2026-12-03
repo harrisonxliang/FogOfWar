@@ -34,12 +34,21 @@ from bot.stub_tracker import StubTracker
 OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 
 
+# Time manager v3 (Dec 3): no single move above this. Arena profile of our
+# last 8 games: moves 7-13 burned 10-12 s each while |S| was tiny and the
+# planner saturated; moves 25+ then got 3-5 s, exactly where pieces were
+# lost to hidden attackers the 8-world sample missed (rlkq4lbn ply 49).
+# Opponents spend ~4.3 s/move flat. Never binds at 60+1.
+MOVE_CAP = 6.0
+
+
 def budget_for(remaining: float, increment: float) -> float:
     """Time manager v2: the arena bot was BANKING time (median 109 s left at
     game end) while finishing zero planner rounds — spend it. Spread the base
     over ~16 moves, bank most of the increment, never commit more than a
     quarter of what's left."""
-    return max(0.1, min(remaining / 16.0 + 0.8 * increment, remaining / 4.0))
+    return max(0.1, min(remaining / 16.0 + 0.8 * increment, remaining / 4.0,
+                        MOVE_CAP))
 
 
 def tracker_budget(remaining: float) -> float:

@@ -388,3 +388,37 @@ gate C to only fog-attack-relevant moves. Committed as research config
 deliverable). Sweep: lam=0.35 and risk_penalty=35k each 13-11 vs default
 (within noise at 24 games); eval dials near-tuned, gains are in the belief
 model (capmark 0.613->0.402) and cadence, not search/eval constants.
+
+## Dec 3 — Stockfish as the per-world value: plain SF LOSES to the kernel, hybrid pending
+Motivation (31k-replay scan): we win the first piece as often as the top teams
+but convert 50% vs their 75-85%; median win 47 plies vs ~85. Hypothesis: the
+handcrafted eval + depth-3..7 kernel throws away won positions.
+bot/sf_search.py: SFSearcher(board, side, depth) -> cp, node budgets by planner
+depth (4000/16000/32000/64000), terminal_score first, cleaned plain Board,
+mate -> ±(70000-500n) so choose()'s veto fires, per-turn cache, fail-open to
+the kernel. Per-call cost (60 random FoW positions, 2 threads): kernel d3
+3.1 ms / d5 54 ms / d6 284 ms / d7 1707 ms; SF 4000 nodes 2.9 ms / 16k 9.8 ms
+/ 64k 33 ms — SF makes the deep schedule (d5/d6/d7 on top-5/3/2) actually
+complete inside 8 s; the kernel's d6/d7 stages never did (partial = discarded).
+RESULT (A/B, same tree, --stockfish auto vs off, 60+1, 8 games/colour):
+plain SF 7-9 (0.438) — NOT better. Diagnosis: Stockfish knows chess, not fog.
+The kernel's leaf eval carries evaluator.fog_terms — unseen attackers on a
+king (+40 each: the snipe weapon behind our 47-ply wins) and key pieces inside
+enemy vision (-8 each: how we get tracked). SF-valued moves dropped both.
+HYBRID (configs.sf_fog=1.0): v = SF cp + fog_terms(world, side), verified
+additive with 1 thread (position with a hidden Qh5 on e8: plain -109, hybrid
+-61, fog_terms +48). A/B vs kernel running (replays saved: local_games/sf_hybrid).
+Also fixed: SF cache key lacked `side` (one-colour process never hit it).
+
+Arena forensics, v9 (0-4: duck x2 at 2004, Troup x2 at 1471), via replay_debug:
+- rlkq4lbn ply 49 (we played Qd8f6 into a hidden Rf1, -9): with an 8 s budget
+  the SAME bot plays d8d6 and ranks Qf6 14th (18.5% of weighted worlds have a
+  rook/bishop taking on f6). The arena bot had 3.4 s (clock 55 s at ply 49)
+  -> 8-world sample, variance leak. TIME is the lever: our profile over the 8
+  most recent games = moves 7-13 at 10-12 s, moves 25+ at 3-5 s; opponents
+  4.3 s/move flat. Fix queued: MOVE_CAP 6 s in budget_for (never binds 60+1).
+- 9iyqk7g6 ply 52 (b2b3, king sniped by a hidden Nd3): local bot ALSO plays
+  b2b3; the true world carries 0.1% belief weight, king-loss mass of b2b3 =
+  the 2.2% floor, king moves 55-77%. Belief-model failure (capmark), not planner.
+- 6jt1yjsi ply 13 (Nxd5 into a hidden c6 pawn): local code ranks it 23rd;
+  needs the arena private stderr to tell weighting-failed from variance.
