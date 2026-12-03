@@ -268,7 +268,11 @@ def test_fog_terms_hidden_attacker():
     board.remove_piece_at(chess.A8)
     board.set_piece_at(chess.A2, chess.Piece.from_symbol('r'))
     visible_fog = fog_terms(board, chess.WHITE)
-    assert visible_fog > -48.0, 'visible attacker must not pay the hidden penalty'
+    # The a-file is now blocked by a SEEN rook (not counted); the open first
+    # rank still holds 6 unseen squares (c1-h1). No hidden-attacker penalty.
+    # Our king is seen by their rook (-8) and their rook is seen by us (+8).
+    assert abs(visible_fog - (-6 * EXPOSURE_CP)) < 1e-9
+    assert visible_fog > (-48.0 - 12 * EXPOSURE_CP) + 40.0 - 1e-9  # no hidden penalty
     print('ok: fog terms (hidden-attacker penalty toggles with visibility)')
 
 
