@@ -32,7 +32,8 @@ from bot.entry import make_tracker
 
 
 def analyze(replay_path, side_name, targets, budget, method, score_cap,
-            belief='checkpoints/v1/belief.onnx', stockfish='off', seed=0):
+            belief='checkpoints/v1/belief.onnx', stockfish='off', seed=0,
+            tracker_budget=1.5):
     replay = json.loads(Path(replay_path).read_text())
     frames = replay['frames']
     side = side_name == 'white'
@@ -41,7 +42,7 @@ def analyze(replay_path, side_name, targets, budget, method, score_cap,
     cfg = for_method(method, **overrides)
     from bot.entry import set_endgame_terms
     set_endgame_terms(cfg.endgame_terms > 0)
-    tracker = make_tracker('exact', side, None, 0, 1.5)
+    tracker = make_tracker('exact', side, None, 0, tracker_budget)
     weighter = make_weighter(belief, side)
     rng = np.random.default_rng(seed)
     print(f"replay {replay['id']}: we are {side_name} "
@@ -202,6 +203,9 @@ def main():
     parser.add_argument('--explain', nargs='*', default=[],
                         help='move ucis to break down per sampled world')
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--tracker-budget', type=float, default=1.5,
+                        help='per-observation tracker time budget (s); small values '
+                             'simulate a slow arena box')
     parser.add_argument('--stockfish', default='off',
                         help="'auto', a binary path, or 'off' (default: the C++ kernel)")
     args = parser.parse_args()
@@ -209,7 +213,8 @@ def main():
     try:
         analyze(args.replay, args.side, set(args.plies), args.budget,
                 args.method, args.score_cap, belief=args.belief,
-                stockfish=args.stockfish, seed=args.seed)
+                stockfish=args.stockfish, seed=args.seed,
+                tracker_budget=args.tracker_budget)
     finally:
         # Non-daemon engine thread: quit it or the process never exits.
         from bot.sf_search import close_sf

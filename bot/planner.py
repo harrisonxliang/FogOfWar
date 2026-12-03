@@ -462,6 +462,25 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 picked[0], side, allowed, evals['reply'], m,
                 penalties=penalties)
             slots = short_diag['slots']
+            if bp is not None:
+                # Threat-aware shortlist (Dec 3, arena bhfup82p: with a visible
+                # pawn on d7 attacking our rook the bot grabbed a pawn and lost
+                # the rook to dxc8=R). The cheap shortlist ranks on ONE world; the
+                # breadth pass already holds the quiescence value of every move
+                # over the FULL scored set. Union the top-m by that value with the
+                # heuristic list so round 1 never omits the threat-handling moves.
+                try:
+                    def b_of(mv):
+                        v = bp.b_full[bp.index[mv.uci()]]
+                        return (v if np.isfinite(v) else -1e9) - penalties.get(mv, 0.0)
+                    top = sorted(allowed, key=lambda mv: -b_of(mv))[:m]
+                    merged = list(top)
+                    for mv in candidates:
+                        if mv not in merged:
+                            merged.append(mv)
+                    candidates = merged
+                except Exception:
+                    pass
         if not candidates:
             break
         picked, agg_weights, picked_idx = augment_with_killers(

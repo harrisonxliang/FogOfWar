@@ -488,3 +488,29 @@ the fog-attack incentive). Lives in evaluator.fog_terms + C++ s_eval fog block
 (mirrored; bitboard form verified equal to the ray-walk measure on 600 random
 position-colour pairs), so it reaches the SF hybrid (SF cp + fog_terms), the
 kernel leaves, and the breadth pass alike.
+
+## Dec 3 evening — v10 in the arena: 35-45 over 80 games, Elo 1360 -> 1446
+Recent window (16 games): 8-8; wins vs <=1530 (baseline, NeuMan 1060, TA
+Baseline P 1290, multiagents in a bar 1530 x2), losses vs Troup 1515 (x2, now
+0-6 lifetime vs Troup across v9/v10), fog remover 1583 (x2), In Pawn Sight 1840
+(x2), Preface 1876 (x2). Every loss: king taken by a hidden piece after bleeding
+material to hidden captures; 4 of 8 feature a QUEEN taken by a hidden piece.
+Time: 6 s cap binds moves 9-40 (opponents ~3 s), games end with 70-140 s
+unused -> MOVE_CAP 7.5. Replays through the current code:
+- bhfup82p ply 27 (we played Bf5xc2 with a VISIBLE pawn on d7 attacking our
+  rook; dxc8=R followed): local code ranks f5c2 6th at every budget from 0.3 s
+  (rounds=0 -> fallback plays Bxd7) to 6 s (Rd8/Bxd7). The arena spent exactly
+  4.0 s = the |S|<=4 cap while the exact |S| is 135 => the arena tracker was
+  NOT in the exact state (truncated/rebuilt on the slow box?). Needs the arena
+  stderr (worlds=, S_after=, rounds=, breadth=). Simulation with a starved
+  tracker budget running.
+- oku9y7m7 ply 23 (Ne7-g6 opened the diagonal to a hidden Bh4 -> Bxd8): local
+  values within 15 cp, e7g6 4th or absent by seed; belief put no weight on the
+  h4 bishop. Belief-model limitation; breadth pass cannot help if the worlds
+  carry no mass.
+- pb79j44q ply 24 (Bxf6 leaving Qa4 to a hidden Nb6): local reproduces (+67,
+  best). A believed-cheap gamble; queen-exposure term now charges the a4 queen's
+  unseen knight squares.
+Added QUEEN_EXPOSURE_CP = 6 (corpus: hidden queen loss within 6 plies 0.44% at
+0 unseen attack squares -> 1.5-2.0% at 1-6; a slider sees its own rays so this
+is knight hops and opened lines).
