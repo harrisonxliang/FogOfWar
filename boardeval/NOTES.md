@@ -538,3 +538,12 @@ is knight hops and opened lines).
    sharper than the population table when identity is known?).
 A/B running: defaults (1+2) vs v11 config (wp_scale=0, opening_prior=0); metric of
 interest is conversion (win | first piece), not just score.
+5 (result). Fingerprinting end to end (scratchpad oppfp.py): per-opponent CSR tables
+   over the population keys; posterior over 57 players updated each ply by the
+   fraction of each player's games consistent with our world set; world prior =
+   posterior-weighted counts. Identification top-1: 0-7% at plies 2-5, 11-25% at
+   plies 6-16. Held-out log P(true): capmark/3 -2.916; + population prior -2.566;
+   + fingerprint mixture -2.679 (WORSE); + oracle identity -2.253. Verdict: the
+   oracle gain (+0.31 here, +0.46 earlier) is real but the opening positions do
+   not carry the identity; a usable signal would need their move timing or style
+   features we do not observe. REJECTED; population prior ships.
