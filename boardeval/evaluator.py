@@ -155,6 +155,10 @@ SEEN_KEY_PIECE_CP = 8
 # 16.6% at 6-8, 30% at 9-12 (even material: 0.9% -> 3.3% -> 6.0% -> 9.0%);
 # logistic odds x1.18 per square after controlling for material.
 EXPOSURE_CP = 12
+# Same measure on the QUEEN's square (a slider sees its own rays, so this is
+# mostly unseen knight squares): corpus P(queen taken by a HIDDEN piece within 6
+# plies) 0.44% at 0 squares -> 1.5-2.0% at 1-6 (odds x1.185/square). Half weight.
+QUEEN_EXPOSURE_CP = 6
 KEY_PIECES = {chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN, chess.KING}
 
 
@@ -176,6 +180,23 @@ def terminal_score(board: chess.Board, side: chess.Color) -> float | None:
     if mover != side and board.is_attacked_by(not side, our_king):
         return -WIN
     return None
+
+
+def _exposure(board, sq, unseen, them, occ):
+    """Unseen squares from which an enemy piece could attack `sq` now or next
+    move: knight squares, and ray squares up to and including the first blocker,
+    each gated on the enemy owning that piece type. Mirrored in C++ s_eval."""
+    exposure = 0
+    if board.knights & them:
+        exposure += (chess.BB_KNIGHT_ATTACKS[sq] & unseen).bit_count()
+    if (board.rooks | board.queens) & them:
+        ortho = (chess.BB_RANK_ATTACKS[sq][occ & chess.BB_RANK_MASKS[sq]]
+                 | chess.BB_FILE_ATTACKS[sq][occ & chess.BB_FILE_MASKS[sq]])
+        exposure += (ortho & unseen).bit_count()
+    if (board.bishops | board.queens) & them:
+        diag = chess.BB_DIAG_ATTACKS[sq][occ & chess.BB_DIAG_MASKS[sq]]
+        exposure += (diag & unseen).bit_count()
+    return exposure
 
 
 def fog_terms(board: chess.Board, side: chess.Color) -> float:
@@ -206,18 +227,15 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
         unseen = ~own_mask & chess.BB_ALL
         them = board.occupied_co[not color]
         occ = board.occupied
-        exposure = 0
-        if board.knights & them:
-            exposure += (chess.BB_KNIGHT_ATTACKS[king] & unseen).bit_count()
-        if (board.rooks | board.queens) & them:
-            ortho = (chess.BB_RANK_ATTACKS[king][occ & chess.BB_RANK_MASKS[king]]
-                     | chess.BB_FILE_ATTACKS[king][occ & chess.BB_FILE_MASKS[king]])
-            exposure += (ortho & unseen).bit_count()
-        if (board.bishops | board.queens) & them:
-            diag = chess.BB_DIAG_ATTACKS[king][occ & chess.BB_DIAG_MASKS[king]]
-            exposure += (diag & unseen).bit_count()
+        exposure = _exposure(board, king, unseen, them, occ)
+        q_exposure = 0
+        queens = board.queens & board.occupied_co[color]
+        while queens:
+            q = (queens & -queens).bit_length() - 1
+            q_exposure += _exposure(board, q, unseen, them, occ)
+            queens &= queens - 1
         total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen
-                         - EXPOSURE_CP * exposure)
+                         - EXPOSURE_CP * exposure - QUEEN_EXPOSURE_CP * q_exposure)
     return total
 
 

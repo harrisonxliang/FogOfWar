@@ -39,7 +39,9 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 # planner saturated; moves 25+ then got 3-5 s, exactly where pieces were
 # lost to hidden attackers the 8-world sample missed (rlkq4lbn ply 49).
 # Opponents spend ~4.3 s/move flat. Never binds at 60+1.
-MOVE_CAP = 6.0
+# 7.5 (v11): at 6.0 the v10 arena games ended with 70-140 s unused (4.9 s/move
+# average); remaining/16 still takes over below ~110 s so long games don't starve.
+MOVE_CAP = 7.5
 
 
 def set_endgame_terms(on: bool) -> None:

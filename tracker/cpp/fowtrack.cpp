@@ -580,7 +580,16 @@ struct STables {
         }
     }
 } s_tables_init;
-const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12;  // mirror evaluator
+const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12, S_QEXPOSURE = 6;  // mirror evaluator
+// mirror evaluator._exposure: unseen squares from which an enemy piece could
+// attack `sq` now or next move.
+inline int s_exposure(const World& w, int sq, u64 unseen, u64 them, u64 occ) {
+    int e = 0;
+    if (w.bb[KNIGHT] & them) e += popcnt(KNIGHT_ATT[sq] & unseen);
+    if ((w.bb[ROOK] | w.bb[QUEEN]) & them) e += popcnt(ortho_att(sq, occ) & unseen);
+    if ((w.bb[BISHOP] | w.bb[QUEEN]) & them) e += popcnt(diag_att(sq, occ) & unseen);
+    return e;
+}
 const int S_QDEPTH = 12;  // quiescence safety cap
 
 inline u64 attackers_bb(const World& w, int s, int by) {
@@ -686,12 +695,12 @@ double s_eval(const World& w, int side, bool fog) {
             // which an enemy piece could attack this king now or next move.
             const u64 unseen = ~vis[c], them = w.occ[!c];
             const u64 occ = w.occ[0] | w.occ[1];
-            int exposure = 0;
-            if (w.bb[KNIGHT] & them) exposure += popcnt(KNIGHT_ATT[king] & unseen);
-            if ((w.bb[ROOK] | w.bb[QUEEN]) & them) exposure += popcnt(ortho_att(king, occ) & unseen);
-            if ((w.bb[BISHOP] | w.bb[QUEEN]) & them) exposure += popcnt(diag_att(king, occ) & unseen);
+            const int exposure = s_exposure(w, king, unseen, them, occ);
+            int q_exposure = 0;
+            for (u64 q = w.bb[QUEEN] & w.occ[c]; q; q &= q - 1)
+                q_exposure += s_exposure(w, lsb(q), unseen, them, occ);
             score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
-                             - S_EXPOSURE * exposure);
+                             - S_EXPOSURE * exposure - S_QEXPOSURE * q_exposure);
         }
     }
     return score;
