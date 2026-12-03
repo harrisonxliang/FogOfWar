@@ -42,3 +42,8 @@ v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 9-5 · v9 0-8 · v
 3. Belief: opening position-frequency prior from the corpus for plies <= 16.
 4. Opponent model: their best reply on the board THEY can see (Stockfish), beta-mixed with clairvoyant.
 5. Opponent model: fingerprint the opponent from early observations -> per-opponent opening prior.
+
+| Dec 3 | v12 | Choice | Win-probability aggregation: values -> sigma(cp/scale) before the (1-lam) mean + lam worst-case; certainty-equivalent cp returned so thresholds hold. Risk-averse when ahead (conversion), risk-seeking when behind | CORPUS fit 4677 decisive games: 0.40 logit/pawn; phase scales 433/281/190 cp (plies <30/<60/60+); TEST | (this commit) |
+| Dec 3 | v12 | Belief | Opening position-frequency prior (plies <= 16) from the 31k corpus, log(count+0.1) per world; data belief/opening_prior.npz (180k keys, 1.4 MiB) | CORPUS held-out 621 positions: capmark/3 +1.58 nats, prior alone +1.51, combined +1.94 | (this commit) |
+| Dec 3 | v12 | Belief | Plausibility-prior hook (opponent-view kernel eval / T2), OFF until the joint (T1, T2) fit lands | CORPUS fit running | (this commit) |
+| Dec 3 | v12 | Opponent model | Stockfish opponent-view value: their best move on the ghost board they can see, played on the true world, beta-mixed with clairvoyant (bot/opp_view_sf.py). OFF by default: only the arena can validate (self-play opponents are fog-blind too) | smoke clean at beta 0.5 | (this commit) |

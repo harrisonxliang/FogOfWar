@@ -34,10 +34,35 @@ def _normalized_weights(values, weights):
     return weights / weights.sum()
 
 
-def aggregate(values, weights=None, lam=0.0):
-    """values: (n_moves, n_worlds) array -> (n_moves,) scores."""
+WP_SENTINEL = 40_000.0  # |v| beyond this is a decided game (king loss/win), not cp
+
+
+def to_win_prob(values, scale):
+    """cp -> P(win) via a logistic with `scale` cp per logit unit; decided
+    games map to exactly 0 / 1."""
+    v = np.asarray(values, dtype=np.float64)
+    u = 1.0 / (1.0 + np.exp(-np.clip(v / scale, -30.0, 30.0)))
+    u = np.where(v <= -WP_SENTINEL, 0.0, u)
+    return np.where(v >= WP_SENTINEL, 1.0, u)
+
+
+def aggregate(values, weights=None, lam=0.0, wp_scale=0.0):
+    """values: (n_moves, n_worlds) array -> (n_moves,) scores.
+
+    wp_scale > 0 (Dec 3): aggregate in WIN-PROBABILITY space and return the
+    certainty-equivalent cp (scale * logit of the aggregate). Averaging cp says a
+    10% chance of -900 is worth a 90% chance of +100; averaging P(win) says the
+    opposite once ahead (conversion) and the reverse when behind. The lam
+    worst-case tilt applies in the same space, so any sampled king loss still
+    costs lam of a game. Scores stay in cp so thresholds downstream hold.
+    """
     v = np.asarray(values, dtype=np.float64)
     weights = _normalized_weights(v, weights)
+    if wp_scale and wp_scale > 0:
+        u = to_win_prob(v, wp_scale)
+        agg = (1.0 - lam) * (u @ weights) + lam * u.min(axis=1)
+        agg = np.clip(agg, 1e-6, 1.0 - 1e-6)
+        return wp_scale * np.log(agg / (1.0 - agg))
     mean = v @ weights
     worst = v.min(axis=1)
     return (1.0 - lam) * mean + lam * worst
@@ -69,14 +94,14 @@ def veto_mass_full_s(danger_flags, log_weights=None, epsilon_veto=0.5):
 
 
 def choose(moves, values, weights=None, lam=0.0, veto_threshold=0.0,
-           loss_threshold=LOSS_SCORE):
+           loss_threshold=LOSS_SCORE, wp_scale=0.0):
     """Returns (move, diagnostics). Never returns None if `moves` is nonempty.
 
     veto_threshold: max tolerated probability mass of king-losing worlds.
     loss_threshold: the "loses the king" score floor (LOSS_SCORE for cp
     evaluators, LOSS_SCORE_TANH for tanh_eval).
     """
-    scores = aggregate(values, weights, lam)
+    scores = aggregate(values, weights, lam, wp_scale=wp_scale)
     mass = losing_mass(values, weights, loss_threshold)
     allowed = mass <= veto_threshold
     diagnostics = {'scores': scores, 'losing_mass': mass,

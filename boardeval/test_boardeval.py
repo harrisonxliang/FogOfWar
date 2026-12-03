@@ -304,6 +304,33 @@ def test_endgame_terms():
     _ev.ENDGAME_ON = False
 
 
+def test_win_prob_aggregate():
+    """wp_scale > 0: risk-averse when ahead, risk-seeking when behind, identical
+    ranking to cp when wp_scale = 0, decided games pinned at 0/1."""
+    import numpy as np
+    from boardeval.decide import aggregate, choose, to_win_prob
+    ahead_safe = [500.0, 500.0]
+    ahead_gamble = [900.0, 100.0]       # same cp mean
+    cp = aggregate([ahead_safe, ahead_gamble], lam=0.0)
+    assert abs(cp[0] - cp[1]) < 1e-9
+    wp = aggregate([ahead_safe, ahead_gamble], lam=0.0, wp_scale=600.0)
+    assert wp[0] > wp[1], 'ahead: the safe line must score higher in win-prob space'
+    behind_safe = [-500.0, -500.0]
+    behind_gamble = [-100.0, -900.0]
+    wp2 = aggregate([behind_safe, behind_gamble], lam=0.0, wp_scale=600.0)
+    assert wp2[1] > wp2[0], 'behind: the gamble must score higher in win-prob space'
+    # certainty-equivalent cp of a sure value is that value
+    assert abs(aggregate([[300.0, 300.0]], lam=0.0, wp_scale=600.0)[0] - 300.0) < 1e-6
+    # decided games
+    u = to_win_prob([-100000.0, 0.0, 100000.0], 600.0)
+    assert u[0] == 0.0 and abs(u[1] - 0.5) < 1e-12 and u[2] == 1.0
+    # a sampled king loss costs lam of a game in both spaces (veto still raw)
+    move, diag = choose(['a', 'b'], [[200.0, 200.0], [600.0, -100000.0]],
+                        lam=0.2, veto_threshold=0.9, wp_scale=600.0)
+    assert move == 'a'
+    print('ok: win-probability aggregate (conversion when ahead, gamble when behind)')
+
+
 if __name__ == '__main__':
     test_aggregate_lambda()
     test_veto_all_fallback()
@@ -320,4 +347,5 @@ if __name__ == '__main__':
     test_eval_mirror_symmetry()
     test_fog_terms_hidden_attacker()
     test_endgame_terms()
+    test_win_prob_aggregate()
     print('all boardeval tests passed')

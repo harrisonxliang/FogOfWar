@@ -89,6 +89,27 @@ class PlannerConfig:
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
     endgame_terms: float = 0.0
+    # Win-probability aggregation (decide.aggregate): cp per logit unit at
+    # midgame. CORPUS fit (4677 decisive arena games, 167k samples): logit
+    # P(win) = 0.40 per pawn of lead overall; by phase 433 cp (plies 10-30),
+    # 281 (30-60), 190 (60+) per logit unit; +1 pawn = 65% win, +2 = 79%.
+    # planner.wp_scale_for(ply) applies the phase factors. 0 = plain cp mean.
+    wp_scale: float = 280.0
+    # Plausibility prior on world weights: + kernel eval from the OPPONENT's
+    # view / plaus_temp (strong opponents' hidden pieces sit where they are
+    # useful). 0 = off. Fitted on the corpus with the belief temperature.
+    plaus_temp: float = 0.0
+    plaus_fog: float = 0.0
+    # Opponent-view model (bot/opp_view_sf.py): V = (1-beta) clairvoyant + beta *
+    # value after THEIR Stockfish best move on the board they can see, played on
+    # the true world. 0 = off (method A). Arena-only validation.
+    opp_view_beta: float = 0.0
+    # Opening position-frequency prior (bot/opening_prior.py, plies <= 16):
+    # log(count + alpha) per world from the 31k-replay corpus. Held-out gain
+    # over capmark/3 alone +0.36 nats on the true world. 0 = off.
+    opening_prior: float = 1.0
+    opening_alpha: float = 0.1
+    opp_view_nodes: int = 2000
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).

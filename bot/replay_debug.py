@@ -76,6 +76,13 @@ def _report(tracker, weighter, side, cfg, rng, ply, actual_uci, budget, score_ca
                                                        max_scored=score_cap)
         if log_weights is not None and cfg.belief_temp != 1.0:
             log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
+        if log_weights is not None and cfg.plaus_temp > 0:
+            from bot.entry import add_plausibility
+            log_weights = add_plausibility(log_weights, worlds, side, cfg)
+    if cfg.opening_prior > 0 and len(worlds) > 1:
+        from bot.opening_prior import add_opening_prior
+        base = log_weights if log_weights is not None else np.zeros(len(worlds))
+        log_weights = add_opening_prior(base, worlds, ply, cfg.opening_alpha)
     mass, info = move_risk(worlds, legal, side, log_weights=log_weights,
                            epsilon_veto=cfg.epsilon_veto, max_worlds=10_000,
                            rng=rng)  # full slice: exact mass over scored worlds

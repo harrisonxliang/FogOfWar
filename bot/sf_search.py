@@ -144,6 +144,38 @@ class SFSearcher:
         return (f'sf calls={self.calls - c0} hits={self.hits - h0} '
                 f'fb={self.fallbacks - f0} {(self.seconds - s0) * 1000:.0f}ms')
 
+    # -- their move on a board (opponent-view model, bot/opp_view_sf.py) -----
+    def best_move(self, board, nodes: int):
+        """Engine best move on `board` (any side to move) with a node budget;
+        None when the position is chess-invalid or the engine is unavailable."""
+        if self.dead:
+            return None
+        key = ('bm', board.board_fen(), board.turn, board.castling_rights, int(nodes))
+        if key in self.cache:
+            return self.cache[key]
+        b = chess.Board(None)
+        b.set_fen(board.fen())
+        b.castling_rights = b.clean_castling_rights()
+        if b.ep_square is not None and not b.has_legal_en_passant():
+            b.ep_square = None
+        if b.status() != chess.STATUS_VALID or not any(b.legal_moves):
+            self.cache[key] = None
+            return None
+        t0 = time.perf_counter()
+        try:
+            result = self.engine.play(b, chess.engine.Limit(nodes=int(nodes)))
+            move = result.move
+        except chess.engine.EngineTerminatedError as error:
+            self.dead = True
+            self.log(f'[bot] stockfish died ({error}); C++ kernel for the rest of the game')
+            return None
+        except Exception:
+            return None
+        self.seconds += time.perf_counter() - t0
+        self.calls += 1
+        self.cache[key] = move
+        return move
+
     # -- the value ---------------------------------------------------------
     def _fallback(self, board, side, depth):
         self.fallbacks += 1

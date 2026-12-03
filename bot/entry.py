@@ -44,6 +44,19 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 MOVE_CAP = 7.5
 
 
+def add_plausibility(log_weights, worlds, side, cfg):
+    """Plausibility prior (configs.plaus_temp): a strong opponent's hidden
+    pieces sit where they are useful, so weight each scored world by the kernel
+    eval from THEIR view. ~20 us per world. Fail-open."""
+    try:
+        from bot.cpp_search import cpp_eval
+        plaus = np.array([cpp_eval(w, not side, fog=bool(cfg.plaus_fog))
+                          for w in worlds], dtype=float)
+        return np.asarray(log_weights, dtype=float) + plaus / cfg.plaus_temp
+    except Exception:
+        return log_weights
+
+
 def set_endgame_terms(on: bool) -> None:
     """Mirror configs.endgame_terms into the Python evaluator and the kernel."""
     try:
@@ -200,6 +213,15 @@ def main():
             # Calibrated temperature (configs.belief_temp): the raw capmark
             # weights are overconfident on real replays.
             log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
+        if log_weights is not None and cfg.plaus_temp > 0:
+            log_weights = add_plausibility(log_weights, worlds, side, cfg)
+        if cfg.opening_prior > 0 and len(worlds) > 1:
+            from bot.opening_prior import add_opening_prior
+            plies_played = 2 * our_move_count + (0 if side else 1)
+            base = (log_weights if log_weights is not None
+                    else np.zeros(len(worlds)))
+            log_weights = add_opening_prior(base, worlds, plies_played,
+                                            cfg.opening_alpha)
         score_seconds = belief_info.get('score_s', 0.0)
         budget = max(0.1, min(budget_for(remaining, increment)
                               - tracker_seconds - score_seconds,

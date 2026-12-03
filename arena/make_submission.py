@@ -50,6 +50,13 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
     shutil.copy(source, default_path)
     for name in TOP_FILES:
         shutil.copy(ROOT / name, dest / name)
+    # Opening position-frequency prior (Dec 3, bot/opening_prior.py): data file
+    # built by belief/build_opening_prior.py. Missing -> the bot fails open.
+    prior = ROOT / 'belief' / 'opening_prior.npz'
+    if prior.exists():
+        shutil.copy(prior, dest / 'belief' / 'opening_prior.npz')
+    else:
+        print('WARNING: belief/opening_prior.npz missing - opening prior will be OFF', file=sys.stderr)
     # Stockfish (Dec 3): the official Linux x86-64 universal binary (runtime
     # CPU dispatch) ships at stockfish/stockfish; bot/sf_search.py finds it
     # there first. Missing locally -> we still build, loudly: the bot fails

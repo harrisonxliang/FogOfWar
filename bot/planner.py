@@ -152,6 +152,9 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
         # true x2. With the C++ kernel this is a real alpha-beta search; the
         # Python 1-ply min is the fail-open fallback.
         if searcher is not None:
+            if getattr(cfg, 'opp_view_beta', 0.0) > 0 and hasattr(searcher, 'best_move'):
+                from bot.opp_view_sf import sf_opp_view_value
+                return sf_opp_view_value(x2, side, cfg, searcher, cfg.search_depth)
             return searcher(x2, side, cfg.search_depth)
         return eval_after_best_reply(x2, truth_eval, side)
 
@@ -291,8 +294,21 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
             return min(legal_moves, key=lambda mv: penalties.get(mv, 0.0)).uci()
         return legal_moves[0].uci()
     move, _ = choose([mv.uci() for mv in legal_moves], values,
-                     lam=cfg.lam, veto_threshold=cfg.risk_cap)
+                     lam=cfg.lam, veto_threshold=cfg.risk_cap,
+                     wp_scale=cfg.wp_scale)
     return move
+
+
+def wp_scale_for(base, ply):
+    """Phase-aware cp-per-logit scale (CORPUS fit, configs.wp_scale): the
+    same material lead decides more of the game as it goes on."""
+    if not base or base <= 0:
+        return 0.0
+    if ply < 30:
+        return base * 1.55
+    if ply < 60:
+        return base
+    return base * 0.68
 
 
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
@@ -377,6 +393,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             'fallback': legal_moves[0].uci(), 'completed_rounds': 0,
             'rounds': [], 'cpp': searcher is not None,
             'risk': {'floor': floor, 'allowed': 1, 'legal': 1, **risk_info}}
+    wp_scale_eff = wp_scale_for(cfg.wp_scale, ply)
     penalties = {mv: float(m) * cfg.risk_penalty
                  for mv, m in zip(legal_moves, risk_mass)}
     if extra_penalties:
@@ -505,7 +522,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
 
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
-                                   veto_threshold=cfg.risk_cap)
+                                   veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff)
         if choice_diag['all_vetoed'] and len(candidates) < len(allowed):
             # Every candidate died on the sampled worlds while unexamined
             # risk-filtered moves exist: don't adopt this round; the next
@@ -540,9 +557,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             # Audit #4: rank with the SAME aggregate choose() optimizes
             # ((1-lam)*weighted mean + lam*worst world), not the raw mean —
             # otherwise the just-chosen incumbent can drop out of the set.
-            matrix = np.asarray(matrix)
-            agg = (1.0 - cfg.lam) * (matrix @ weights) \
-                + cfg.lam * matrix.min(axis=1)
+            from boardeval.decide import aggregate
+            agg = aggregate(np.asarray(matrix), weights, cfg.lam,
+                            wp_scale=wp_scale_eff)
             return [moves[int(i)] for i in np.argsort(-agg)]
 
         def stage_worlds(deep_moves):
@@ -582,6 +599,10 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                 value = naive_mixed_value(
                                     x2, side, dc_replace(cfg, search_depth=depth),
                                     searcher, cpp_eval)
+                            elif (getattr(cfg, 'opp_view_beta', 0.0) > 0
+                                  and hasattr(searcher, 'best_move')):
+                                from bot.opp_view_sf import sf_opp_view_value
+                                value = sf_opp_view_value(x2, side, cfg, searcher, depth)
                             else:
                                 value = searcher(x2, side, depth)
                         else:
@@ -597,7 +618,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             deep_values = breadth_correct(deep_values, deep, stage_picked, stage_w)
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=stage_w, lam=cfg.lam,
-                                       veto_threshold=cfg.risk_cap)
+                                       veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff)
             if choice_diag['all_vetoed'] and (incumbent_move is None
                                               or incumbent_move not in deep):
                 # Every deep candidate revealed a king loss and the current
