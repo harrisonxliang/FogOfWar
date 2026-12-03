@@ -422,3 +422,26 @@ Arena forensics, v9 (0-4: duck x2 at 2004, Troup x2 at 1471), via replay_debug:
   the 2.2% floor, king moves 55-77%. Belief-model failure (capmark), not planner.
 - 6jt1yjsi ply 13 (Nxd5 into a hidden c6 pawn): local code ranks it 23rd;
   needs the arena private stderr to tell weighting-failed from variance.
+
+## Dec 3 night — the variance leak, measured: belief temperature + breadth control variate
+Arena private stderr of 6jt1yjsi (v9 vs duck) shows a HEALTHY bot at the Nxd5
+blunder: weighting ON, rounds=3, 1536 of 5508 worlds scored, 11.7 s used. Yet
+replay_debug with the SAME code: seed 1 -> b2b3 (Nxd5 rank 23, -10.7), seed 2 ->
+Nxd5 FIRST (+207), seed 3 -> b2b3 (Nxd5 rank 21). The move is decided by which
+worlds get sampled. Two causes, both now addressed:
+1. OVERCONFIDENT BELIEF. Calibration (scratchpad calib.py): at every ply with
+   |S| <= 1536 the true board is among the scored worlds; mean log P(true world):
+   uniform -4.631; capmark T=0.5 -7.52, T=1 -4.79 (WORSE than uniform, -0.16
+   nats), T=1.5 -4.10, T=2 -3.88, T=3 -3.81 (+0.82 nats), T=5 -3.95. Top-3 worlds
+   carry 60% of the mass on average at T=1. 582 positions, our 16 arena games.
+   => configs.belief_temp = 3.0, applied to log_weights in entry.py/replay_debug
+   before sampling, aggregation and the veto. (Cross-check on 20 other teams'
+   games and on checkpoints/v2 running.)
+2. K-WORLD SAMPLE MISSES THE HIDDEN ATTACKER. bot/breadth.py + C++
+   ft_qsearch_batch: kernel quiescence value of every (world, move) pair over the
+   full scored set (<= breadth_worlds=512 heaviest, ~30-45 us/pair, capped at 20%
+   of the move budget), used as a control variate per round and deep stage:
+   V = V_deep(sample) + (B_full - B_sample). Exact vs cpp_search(depth 0): 0
+   mismatches on 152 pairs. Never touches king-loss/win entries (veto intact).
+A/B (T=3 + breadth vs T=1, no breadth; both hybrid SF; 60+1 x16) running:
+local_games/temp_breadth. Time manager v3 (6 s cap) is in both.

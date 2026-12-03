@@ -849,3 +849,36 @@ FT_API double ft_search(const unsigned long long* fields, int side, int depth,
     if (nodes_out) *nodes_out = ctx.nodes;
     return value;
 }
+
+// Breadth pass (P3, Dec 3): quiescence value of every (world, our-move) pair over
+// an ARBITRARY world list, in one call. The planner's rounds search 16-32 sampled
+// worlds deeply; this prices the 1-ply-visible material picture (hanging pieces,
+// exchanges, king captures) over the FULL scored set (<=1536 worlds) and is used
+// as a control variate: V = V_deep(sample) + (B_full - B_sample). Arena losses
+// rlkq4lbn/w834e5ye: a queen taken by a hidden rook/knight present in 18% of the
+// belief mass but in none of the sampled worlds.
+//   fields: n_worlds x 11 u64 (to_fields layout), us to move in every world;
+//   moves:  n_moves x 3 int8 (from, to, promo piece index or -1);
+//   out:    n_moves x n_worlds doubles, FT_BREADTH_ILLEGAL where the move is not
+//           pseudo-legal in that world (caller renormalises).
+const double FT_BREADTH_ILLEGAL = -1e300;
+FT_API void ft_qsearch_batch(const unsigned long long* fields, long long n_worlds,
+                             const signed char* moves, long long n_moves, int side,
+                             double* out) {
+    std::vector<Move> legal;
+    for (long long wi = 0; wi < n_worlds; wi++) {
+        World w = from_fields(fields + wi * 11);
+        gen_moves(w, ~0ULL, ~0ULL, legal);
+        for (long long mi = 0; mi < n_moves; mi++) {
+            const Move m{moves[mi * 3], moves[mi * 3 + 1], moves[mi * 3 + 2]};
+            bool ok = false;
+            for (const Move& l : legal)
+                if (l.from == m.from && l.to == m.to && l.promo == m.promo) { ok = true; break; }
+            if (!ok) { out[mi * n_worlds + wi] = FT_BREADTH_ILLEGAL; continue; }
+            World child = w;
+            push(child, m);
+            SearchCtx ctx{side ? WHITE : BLACK, true, 0};
+            out[mi * n_worlds + wi] = s_qsearch(child, ctx, -1e18, 1e18, S_QDEPTH);
+        }
+    }
+}

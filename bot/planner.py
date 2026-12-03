@@ -390,6 +390,34 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     fallback = pimc_fallback(worlds, allowed, side, cfg, evals['truth'], rng,
                              log_weights=log_weights, penalties=penalties,
                              deadline=deadline, now=now)
+
+    # Breadth control variate (bot/breadth.py, Dec 3): price the 1-ply material
+    # picture over the FULL scored world set once per move, then correct every
+    # round's K-world sample by (B_full - B_sample). Cap the pass by budget.
+    bp = None
+    if cfg.breadth > 0.0 and searcher is not None and len(worlds) > 1:
+        try:
+            from bot.breadth import BreadthPass
+            cap = int(cfg.breadth_budget_frac * budget_s
+                      / (45e-6 * max(1, len(allowed))))
+            cap = min(cfg.breadth_worlds, cap)
+            if cap >= 32 and now() < deadline:
+                bp = BreadthPass(worlds, log_weights, allowed, side, max_worlds=cap)
+                if not bp.ok:
+                    bp = None
+        except Exception:
+            bp = None  # fail-open: the planner is unchanged
+
+    def breadth_correct(matrix, moves, boards, weights):
+        if bp is None:
+            return matrix
+        try:
+            corr = cfg.breadth * bp.correction(moves, boards, weights)
+        except Exception:
+            return matrix
+        # never touch king-loss/king-win entries (the veto reads them)
+        mask = np.abs(matrix) < 40000.0
+        return matrix + np.where(mask, corr[:, None], 0.0)
     incumbent = fallback
     last_round = None
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
@@ -414,6 +442,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             np.asarray(weights) * (1.0 - 0.05 * len(extra)),
             np.full(len(extra), 0.05)])
         return new_boards, new_weights, idx_set | set(extra)
+
+    diag['breadth'] = ({'worlds': bp.n_full, 'ms': round(bp.seconds * 1000)}
+                       if bp is not None else None)
 
     for k, m in cfg.widening:
         if now() >= deadline:
@@ -451,6 +482,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 break
         if aborted:
             break  # NOTES §5: a partial round is discarded, never adopted
+        values = breadth_correct(values, candidates, picked, agg_weights)
 
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
@@ -543,6 +575,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                     break
             if aborted:
                 break
+            deep_values = breadth_correct(deep_values, deep, stage_picked, stage_w)
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=stage_w, lam=cfg.lam,
                                        veto_threshold=cfg.risk_cap)

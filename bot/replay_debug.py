@@ -32,7 +32,7 @@ from bot.entry import make_tracker
 
 
 def analyze(replay_path, side_name, targets, budget, method, score_cap,
-            belief='checkpoints/v1/belief.onnx', stockfish='off'):
+            belief='checkpoints/v1/belief.onnx', stockfish='off', seed=0):
     replay = json.loads(Path(replay_path).read_text())
     frames = replay['frames']
     side = side_name == 'white'
@@ -41,7 +41,7 @@ def analyze(replay_path, side_name, targets, budget, method, score_cap,
     cfg = for_method(method, **overrides)
     tracker = make_tracker('exact', side, None, 0, 1.5)
     weighter = make_weighter(belief, side)
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(seed)
     print(f"replay {replay['id']}: we are {side_name} "
           f"({replay[side_name]}), result {replay['result']} ({replay['reason']})\n")
 
@@ -71,6 +71,8 @@ def _report(tracker, weighter, side, cfg, rng, ply, actual_uci, budget, score_ca
     if weighter is not None and total > 1:
         worlds, log_weights, _ = weighter.score_worlds(worlds, rng,
                                                        max_scored=score_cap)
+        if log_weights is not None and cfg.belief_temp != 1.0:
+            log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
     mass, info = move_risk(worlds, legal, side, log_weights=log_weights,
                            epsilon_veto=cfg.epsilon_veto, max_worlds=10_000,
                            rng=rng)  # full slice: exact mass over scored worlds
@@ -197,6 +199,7 @@ def main():
     parser.add_argument('--belief', default='checkpoints/v1/belief.onnx')
     parser.add_argument('--explain', nargs='*', default=[],
                         help='move ucis to break down per sampled world')
+    parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--stockfish', default='off',
                         help="'auto', a binary path, or 'off' (default: the C++ kernel)")
     args = parser.parse_args()
@@ -204,7 +207,7 @@ def main():
     try:
         analyze(args.replay, args.side, set(args.plies), args.budget,
                 args.method, args.score_cap, belief=args.belief,
-                stockfish=args.stockfish)
+                stockfish=args.stockfish, seed=args.seed)
     finally:
         # Non-daemon engine thread: quit it or the process never exits.
         from bot.sf_search import close_sf

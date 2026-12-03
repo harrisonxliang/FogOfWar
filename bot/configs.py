@@ -70,6 +70,21 @@ class PlannerConfig:
     # wins our games; key pieces inside enemy vision = how we get tracked).
     # Add them, scaled, to every cp value Stockfish returns. 0 = plain SF.
     sf_fog: float = 1.0
+    # Belief temperature (Dec 3 calibration on real arena replays, 582 positions
+    # with |S| <= 1536 so the TRUE board is among the scored worlds): the capmark
+    # weights at T=1 put LESS mass on the true world than uniform (-0.16 nats;
+    # top-3 worlds carry 60% of the mass on average = overconfident), T=2 +0.76,
+    # T=3 +0.82, T=5 +0.68. Applied as log_weights / belief_temp before sampling,
+    # aggregation and the risk veto.
+    belief_temp: float = 3.0
+    # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *
+    # (B_full - B_sample), B = kernel quiescence over the full scored world set.
+    # 0 disables. breadth_worlds caps the full-set pass (top weight), and the
+    # pass is skipped when its estimated cost exceeds breadth_budget_frac of the
+    # move budget (~45 us per world x move pair on the dev box).
+    breadth: float = 1.0
+    breadth_worlds: int = 512
+    breadth_budget_frac: float = 0.2
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).

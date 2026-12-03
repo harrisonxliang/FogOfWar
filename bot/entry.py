@@ -180,6 +180,10 @@ def main():
                 print(f'[bot] world scoring failed ({error}); uniform this turn',
                       file=sys.stderr, flush=True)
                 worlds, log_weights = tracker.worlds(), None
+        if log_weights is not None and cfg.belief_temp != 1.0:
+            # Calibrated temperature (configs.belief_temp): the raw capmark
+            # weights are overconfident on real replays.
+            log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
         score_seconds = belief_info.get('score_s', 0.0)
         budget = max(0.1, min(budget_for(remaining, increment)
                               - tracker_seconds - score_seconds,
@@ -251,7 +255,8 @@ def main():
               f'S_after={size} scored={belief_info.get("scored", 0)} '
               f'risk_floor={risk.get("floor", 0):.3f} '
               f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")} '
-              f'{diag.get("sf") or ""}',
+              f'{diag.get("sf") or ""} '
+              f'{("breadth=%dw/%dms" % (diag["breadth"]["worlds"], diag["breadth"]["ms"])) if diag.get("breadth") else ""}',
               file=sys.stderr, flush=True)
         tracker_seconds = 0.0
 
