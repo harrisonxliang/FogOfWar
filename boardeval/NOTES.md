@@ -547,3 +547,22 @@ interest is conversion (win | first piece), not just score.
    oracle gain (+0.31 here, +0.46 earlier) is real but the opening positions do
    not carry the identity; a usable signal would need their move timing or style
    features we do not observe. REJECTED; population prior ships.
+
+## Dec 3 — bhfup82p Bxc2 SOLVED (arena stderr): the arena box is 2.5-5x slower
+The move line: rounds=1, sf calls=360 in 2830 ms (7.9 ms/call at 4000 nodes vs
+3 ms on the dev box), breadth=135w/1417ms (238 us per world x move pair vs 45 us
+locally; the previous move measured 58 us -> the box is also very VARIABLE, likely
+sharing cores with the opponent process). Budget 6 s = 1.4 s breadth + 2.8 s for
+round 1 + overhead -> round 2 (8 worlds x 44 moves ~ 2.8 s) never completed, so
+the move came from ROUND 1 = the static shortlist of 6 built on one sampled world,
+which did not contain Bxd7 or Rd8; Bxc2 (-446 on the true world) was the best of a
+bad six. Locally the same code finishes 2-3 rounds in 6 s and never plays it.
+Fixes: (1) v11 threat-aware shortlist (top-m by B_full always in round 1) - would
+have put Bxd7/Rd8 in the six; (2) adaptive Stockfish node budget: EMA of engine
+nodes/s scales every node budget so a depth-3 call targets ~3.5 ms wall on ANY box
+(500 knps box -> ~1750 nodes, same rounds as the dev box; floor 25% of the table);
+(3) breadth initial cost estimate 100 us/pair and 15% budget cap (EMA adapts).
+oku9y7m7 e7g6: rounds=2 at 22k worlds (1536 scored, 8 sampled) - a close call
+(values within 15 cp) decided by sampling; the belief had no mass on Bh4. Also
+seen: tracker=1.8-2.0 s on 100k-capped expansions (the cap costs a third of the
+budget on those moves) - a tracker-side item for Christine.
