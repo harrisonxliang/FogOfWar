@@ -514,3 +514,27 @@ unused -> MOVE_CAP 7.5. Replays through the current code:
 Added QUEEN_EXPOSURE_CP = 6 (corpus: hidden queen loss within 6 plies 0.44% at
 0 unseen attack squares -> 1.5-2.0% at 1-6; a slider sees its own rays so this
 is knight hops and opened lines).
+
+## Dec 3 — structural round (all CORPUS-fitted; see CHANGELOG.md for the schema map)
+1. CHOICE: win-probability aggregation. Fit on 4677 decisive arena games (167k
+   samples, plies >= 10): logit P(white wins) = 0.14 + 0.40 x lead_pawns; by phase
+   the slope is 0.23 (plies 10-30), 0.36 (30-60), 0.53 (60+) => cp per logit unit
+   433 / 281 / 190. Empirical: +1 pawn 65%, +2 79%, +3 88%, -3 28%. FoW is far
+   more decisive per pawn than chess. decide.aggregate(wp_scale) now averages
+   sigma(cp/scale) (king loss/win pinned at 0/1), applies the lam worst-case tilt
+   in that space, and returns scale x logit(agg) so downstream cp thresholds
+   (draw steering -300, LOSS_SCORE veto on raw values) are untouched.
+   planner.wp_scale_for(ply) applies the phase factors (1.55 / 1.0 / 0.68 x 280).
+   Unit test: ahead -> prefers the safe line at equal cp mean; behind -> the gamble.
+2. BELIEF: opening position-frequency prior. Held-out (621 positions, plies 2-16,
+   |S| 4-1536): uniform -4.535; capmark/3 -2.953 (+1.58); prior alone (a=0.1)
+   -3.027 (+1.51); prior + capmark/3 -2.599 (+1.94). True position in table 62%.
+   Table: 180k (ply, position) keys from 31k games, 1.4 MiB npz, blake2b-8 keys.
+3. BELIEF: plausibility prior hook (opponent-view kernel eval / T2) — fit pending.
+4. OPPONENT MODEL: Stockfish ghost-board reply (bot/opp_view_sf.py), beta-mixed.
+   OFF by default: self-play cannot measure it (both bots fog-blind); the arena
+   can. Smoke clean at beta=0.5 (~2x engine calls).
+5. OPPONENT MODEL: per-opponent prior oracle test running (is a per-opponent table
+   sharper than the population table when identity is known?).
+A/B running: defaults (1+2) vs v11 config (wp_scale=0, opening_prior=0); metric of
+interest is conversion (win | first piece), not just score.

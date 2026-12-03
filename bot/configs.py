@@ -98,8 +98,11 @@ class PlannerConfig:
     # Plausibility prior on world weights: + kernel eval from the OPPONENT's
     # view / plaus_temp (strong opponents' hidden pieces sit where they are
     # useful). 0 = off. Fitted on the corpus with the belief temperature.
-    plaus_temp: float = 0.0
-    plaus_fog: float = 0.0
+    # CORPUS fit (60 games, T1=3): T2 off +0.980 nats over uniform, 400 +1.024,
+    # 200 +1.061, 100 +1.114 (fog=True; fog=False +1.039) - the adversarial
+    # prior: worlds where their hidden pieces bear on us are more plausible.
+    plaus_temp: float = 100.0
+    plaus_fog: float = 1.0
     # Opponent-view model (bot/opp_view_sf.py): V = (1-beta) clairvoyant + beta *
     # value after THEIR Stockfish best move on the board they can see, played on
     # the true world. 0 = off (method A). Arena-only validation.
