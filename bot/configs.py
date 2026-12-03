@@ -64,6 +64,12 @@ class PlannerConfig:
     sf_nodes: tuple = (4000, 16000, 32000, 64000)
     sf_depth_cap: int = 14
     sf_threads: int = 2             # the arena box has 2 cores; Python waits on the engine
+    # Hybrid (Dec 3, after the plain-SF A/B went 7-9 vs the kernel): Stockfish
+    # knows chess, not fog. The kernel's leaf eval carries two FoW terms
+    # (evaluator.fog_terms: unseen attackers on a king = the snipe weapon that
+    # wins our games; key pieces inside enemy vision = how we get tracked).
+    # Add them, scaled, to every cp value Stockfish returns. 0 = plain SF.
+    sf_fog: float = 1.0
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).

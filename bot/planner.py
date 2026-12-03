@@ -333,7 +333,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             from bot.sf_search import get_sf_searcher
             sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
                                  threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
-                                 depth_cap=cfg.sf_depth_cap)
+                                 depth_cap=cfg.sf_depth_cap, fog=cfg.sf_fog)
             if sf is not None:
                 sf.new_turn()
                 searcher = sf
@@ -463,6 +463,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                    'move': None, 'rejected': 'all_vetoed'})
             continue
         incumbent = move
+        diag['value'] = float(choice_diag['scores'][
+            [mv.uci() for mv in candidates].index(move)])
         last_round = (candidates, values, agg_weights, picked, picked_idx)
         diag['completed_rounds'] += 1
         diag['rounds'].append({
@@ -558,6 +560,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                        'move': None, 'rejected': 'all_vetoed'})
                 break
             incumbent = move
+            diag['value'] = float(choice_diag['scores'][
+                [mv.uci() for mv in deep].index(move)])
             incumbent_move = next((mv for mv in deep
                                    if mv.uci() == incumbent), incumbent_move)
             diag['completed_rounds'] += 1

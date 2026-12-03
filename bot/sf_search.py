@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chess
 import chess.engine   # module level: a function-local import would shadow `chess`
 
-from boardeval.evaluator import terminal_score
+from boardeval.evaluator import fog_terms, terminal_score
 
 ROOT = Path(__file__).resolve().parent.parent
 DEBUG = bool(os.environ.get('FOW_SF_DEBUG'))   # per-call trace to stderr
@@ -96,8 +96,9 @@ class SFSearcher:
 
     def __init__(self, path: str, fallback, threads: int = 1, hash_mb: int = 32,
                  nodes_table=(6000, 20000, 40000, 80000), depth_cap: int = 14,
-                 log=None):
+                 log=None, fog: float = 1.0):
         self.path = path
+        self.fog = float(fog)                # scale on evaluator.fog_terms
         self.fallback = fallback            # cpp searcher or None
         self.nodes_table = tuple(nodes_table)
         self.depth_cap = depth_cap
@@ -159,7 +160,7 @@ class SFSearcher:
             return self._fallback(board, side, depth)
         limit, n = _limit_for(depth, self.nodes_table, self.depth_cap)
         key = (board.board_fen(), board.turn, board.castling_rights,
-               board.ep_square, n)
+               board.ep_square, n, side)
         hit = self.cache.get(key)
         if hit is not None:
             self.hits += 1
@@ -217,6 +218,12 @@ class SFSearcher:
         else:
             cp = pov.score()
             v = float(max(-CP_CLIP, min(CP_CLIP, cp if cp is not None else 0)))
+            if self.fog:
+                # Hybrid: the engine knows chess, not fog. Charge/credit the
+                # kernel's two FoW terms on this world (unseen attackers on a
+                # king, key pieces inside enemy vision) so SF-valued moves
+                # still build unseen king attacks and stay out of sight.
+                v += self.fog * fog_terms(board, side)
         self.cache[key] = v
         return v
 
@@ -235,7 +242,8 @@ def close_sf():
 
 
 def get_sf_searcher(path: str | None = 'auto', fallback=None, threads: int = 1,
-                    nodes_table=None, depth_cap: int = 14, log=None):
+                    nodes_table=None, depth_cap: int = 14, log=None,
+                    fog: float = 1.0):
     """Process-wide singleton (one engine per bot process). None when the
     engine is unavailable or disabled — callers keep the C++ kernel."""
     global _SEARCHER, _TRIED
@@ -254,11 +262,12 @@ def get_sf_searcher(path: str | None = 'auto', fallback=None, threads: int = 1,
         if nodes_table is not None:
             kwargs['nodes_table'] = nodes_table
         _SEARCHER = SFSearcher(binary, fallback, threads=threads,
-                               depth_cap=depth_cap, log=_log, **kwargs)
+                               depth_cap=depth_cap, log=_log, fog=fog, **kwargs)
     except Exception as error:
         _log(f'[bot] eval: handcrafted (stockfish failed to start: '
              f'{str(error)[:100]})')
         return None
     _log(f'[bot] eval: stockfish ({_SEARCHER.name}, {_SEARCHER.startup_ms:.0f}ms '
-         f'start, nodes {_SEARCHER.nodes_table}, threads {threads})')
+         f'start, nodes {_SEARCHER.nodes_table}, threads {threads}, '
+         f'fog x{fog:g})')
     return _SEARCHER

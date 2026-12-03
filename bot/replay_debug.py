@@ -121,7 +121,8 @@ def _report(tracker, weighter, side, cfg, rng, ply, actual_uci, budget, score_ca
         from bot.sf_search import get_sf_searcher
         sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
                              threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
-                             depth_cap=cfg.sf_depth_cap)
+                             depth_cap=cfg.sf_depth_cap,
+                             fog=cfg.sf_fog)
         if sf is not None:
             sf.new_turn()
             searcher = sf

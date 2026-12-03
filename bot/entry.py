@@ -132,6 +132,7 @@ def main():
     tracker_seconds = 0.0  # spent on observations since our last move
     recent_ucis = []  # our last few moves, for the oscillation discourager
     repeat_counts = {}  # (observation, uci) -> times played (draw steering)
+    last_value = 0.0    # planner's aggregate value of our last move (cp)
     last_observation = ''
     our_move_count = 0
     for raw in sys.stdin:
@@ -190,7 +191,13 @@ def main():
         # 80/40/27/20 cp — the arena showed 2-cycles sailing past a
         # last-move-only penalty (king dances, piece shuffles burning tempi).
         extra = {}
-        for age, prior in enumerate(reversed(recent_ucis)):
+        # Draw steering by game state (Dec 3): clearly losing by our own
+        # evaluation -> repetition is our friend (threefold = half a point
+        # instead of a loss), so the reversal discourager is OFF and the
+        # repetition tax below flips to a bonus. Top teams draw 7-14% of
+        # games, we drew ~1%.
+        losing = last_value < -300.0
+        for age, prior in enumerate(reversed(recent_ucis) if not losing else ()):
             reverse = prior[2:4] + prior[:2]
             for mv in legal:
                 if mv.uci()[:4] == reverse:
@@ -202,7 +209,8 @@ def main():
         for mv in legal:
             seen = repeat_counts.get((last_observation, mv.uci()), 0)
             if seen:
-                extra[mv] = max(extra.get(mv, 0.0), 70.0 * seen)
+                extra[mv] = (-70.0 * seen if losing
+                             else max(extra.get(mv, 0.0), 70.0 * seen))
         uci, diag = plan_move(
             worlds, legal, side, cfg, budget, rng,
             danger_index=0 if tracker.danger() else None,
@@ -211,6 +219,7 @@ def main():
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)
+        last_value = diag.get('value', last_value)
         if weighter is not None and hasattr(weighter, 'record_move'):
             try:
                 weighter.record_move(uci)  # capmark ViewTracker needs our moves
