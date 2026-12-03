@@ -18,6 +18,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -31,11 +32,13 @@ from bot.entry import make_tracker
 
 
 def analyze(replay_path, side_name, targets, budget, method, score_cap,
-            belief='checkpoints/v1/belief.onnx'):
+            belief='checkpoints/v1/belief.onnx', stockfish='off'):
     replay = json.loads(Path(replay_path).read_text())
     frames = replay['frames']
     side = side_name == 'white'
-    cfg = for_method(method)
+    overrides = ({'eval_mode': 'stockfish', 'sf_path': stockfish}
+                 if stockfish != 'off' else {})
+    cfg = for_method(method, **overrides)
     tracker = make_tracker('exact', side, None, 0, 1.5)
     weighter = make_weighter(belief, side)
     rng = np.random.default_rng(0)
@@ -87,33 +90,57 @@ def _report(tracker, weighter, side, cfg, rng, ply, actual_uci, budget, score_ca
           f'{actual_mass * cfg.risk_penalty:.0f} cp '
           f'(capped out: {actual_mass > max(floor + 1e-9, cfg.risk_cap)})')
 
+    t_plan = time.perf_counter()
     chosen, diag = plan_move(worlds, legal, side, cfg, budget, rng,
                              danger_index=0 if tracker.danger() else None,
                              log_weights=log_weights)
     print(f'  planner would play: {chosen} '
           f'(rounds={diag["completed_rounds"]}, '
-          f'allowed={diag["risk"]["allowed"]}/{diag["risk"]["legal"]})')
+          f'allowed={diag["risk"]["allowed"]}/{diag["risk"]["legal"]}, '
+          f'{time.perf_counter() - t_plan:.1f}s of {budget}s budget'
+          f'{" " + diag["sf"] if diag.get("sf") else ""})', flush=True)
 
     # Value table: score every legal move the way a full-width round does.
     from boardeval.evaluator import get_eval_config
     from boardeval.weighting import sample_worlds
     from bot.belief_sources import get_belief_source
     from bot.planner import score_pair, _memoized
-    evals = get_eval_config(cfg.eval_mode)
+    # Same evaluator plumbing as the planner: 'stockfish' swaps the per-world
+    # SEARCHER (bot/sf_search.py), while reply/truth stay handcrafted.
+    evals = get_eval_config(
+        'handcrafted' if cfg.eval_mode == 'stockfish' else cfg.eval_mode)
     evals = dict(evals, reply=_memoized(evals['reply']),
                  truth=_memoized(evals['truth']))
+    searcher = None
+    try:
+        from bot.cpp_search import get_searcher
+        searcher = get_searcher()
+    except Exception:
+        searcher = None
+    if cfg.eval_mode == 'stockfish':
+        from bot.sf_search import get_sf_searcher
+        sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
+                             threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
+                             depth_cap=cfg.sf_depth_cap)
+        if sf is not None:
+            sf.new_turn()
+            searcher = sf
     source = get_belief_source(cfg)
     indices, agg, _ = sample_worlds(worlds, 16, rng, log_weights=log_weights,
                                     epsilon=cfg.epsilon,
                                     danger_index=0 if tracker.danger() else None)
     picked = [worlds[j] for j in indices]
     rows = []
+    t_table = time.perf_counter()
     for move in legal:
         values = [score_pair(world, move, side, cfg, source, evals['reply'],
-                             evals['truth'], rng) for world in picked]
+                             evals['truth'], rng, searcher=searcher)
+                  for world in picked]
         rows.append((move.uci(), float(np.dot(values, agg))))
+    table_s = time.perf_counter() - t_table
     rows.sort(key=lambda r: -r[1])
-    print(f'  value table over K={len(picked)} weighted worlds (top 10, * = played):')
+    print(f'  value table over K={len(picked)} weighted worlds '
+          f'({table_s:.1f}s; top 10, * = played):')
     for uci, value in rows[:10]:
         print(f'    {uci:7s} V={value:9.1f}{" *" if uci == actual_uci else ""}')
     if actual_uci not in [u for u, _ in rows[:10]]:
@@ -169,10 +196,18 @@ def main():
     parser.add_argument('--belief', default='checkpoints/v1/belief.onnx')
     parser.add_argument('--explain', nargs='*', default=[],
                         help='move ucis to break down per sampled world')
+    parser.add_argument('--stockfish', default='off',
+                        help="'auto', a binary path, or 'off' (default: the C++ kernel)")
     args = parser.parse_args()
     EXPLAIN.extend(args.explain)
-    analyze(args.replay, args.side, set(args.plies), args.budget,
-            args.method, args.score_cap, belief=args.belief)
+    try:
+        analyze(args.replay, args.side, set(args.plies), args.budget,
+                args.method, args.score_cap, belief=args.belief,
+                stockfish=args.stockfish)
+    finally:
+        # Non-daemon engine thread: quit it or the process never exits.
+        from bot.sf_search import close_sf
+        close_sf()
 
 
 if __name__ == '__main__':

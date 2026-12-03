@@ -12,6 +12,7 @@ the local interpreter.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -49,6 +50,17 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
     shutil.copy(source, default_path)
     for name in TOP_FILES:
         shutil.copy(ROOT / name, dest / name)
+    # Stockfish (Dec 3): the official Linux x86-64 universal binary (runtime
+    # CPU dispatch) ships at stockfish/stockfish; bot/sf_search.py finds it
+    # there first. Missing locally -> we still build, loudly: the bot fails
+    # open to the C++ kernel, but that is a much weaker bot.
+    engine = ROOT / 'third_party' / 'stockfish' / 'linux' / 'stockfish'
+    if engine.exists():
+        (dest / 'stockfish').mkdir()
+        shutil.copy(engine, dest / 'stockfish' / 'stockfish')
+    else:
+        print('WARNING: third_party/stockfish/linux/stockfish missing — '
+              'shipping WITHOUT Stockfish', file=sys.stderr)
     for package in PACKAGES:
         (dest / package).mkdir(exist_ok=True)
         for src in sorted((ROOT / package).glob('*.py')):
@@ -67,7 +79,12 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
 
 def handshake(dest: Path) -> None:
     """Start the staged bot, send the header, expect 'ready' within 15 s."""
-    proc = subprocess.Popen([sys.executable, '-u', 'bot/entry.py', '--method', 'A'],
+    # The staged tree carries the LINUX engine; for the local handshake point
+    # the bot at the dev-tree binary for this OS so the engine path is proven.
+    local = ROOT / 'third_party' / 'stockfish' / ('win/stockfish.exe' if os.name == 'nt'
+                                                  else 'linux/stockfish')
+    sf_arg = ['--stockfish', str(local)] if local.exists() else []
+    proc = subprocess.Popen([sys.executable, '-u', 'bot/entry.py', '--method', 'A'] + sf_arg,
                             cwd=dest, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     try:
@@ -83,6 +100,8 @@ def handshake(dest: Path) -> None:
         raise SystemExit(f'staged bot booted WITHOUT belief weighting: {err[-2000:]}')
     if '[bot] tracker:' not in err:
         raise SystemExit(f'staged bot booted WITHOUT a tracker banner: {err[-2000:]}')
+    if (dest / 'stockfish').exists() and '[bot] eval: stockfish' not in err:
+        raise SystemExit(f'staged bot booted WITHOUT Stockfish: {err[-2000:]}')
 
 
 def main():
@@ -101,7 +120,7 @@ def main():
         with zipfile.ZipFile(args.out, 'w', zipfile.ZIP_DEFLATED) as zf:
             for path in files:
                 info = zipfile.ZipInfo.from_file(path, path.relative_to(staging).as_posix())
-                if path.name in SCRIPTS:
+                if path.name in SCRIPTS or path.parent.name == 'stockfish':
                     info.external_attr = 0o755 << 16
                 with open(path, 'rb') as fh:
                     zf.writestr(info, fh.read(), zipfile.ZIP_DEFLATED)
@@ -109,7 +128,9 @@ def main():
     import hashlib
     digest = hashlib.sha256(args.out.read_bytes()).hexdigest()
     size = args.out.stat().st_size
-    print(f'{args.out} — {len(files)} files, {size / 1024:.0f} KiB; handshake ok')
+    if size > 128 * 1024 * 1024:
+        raise SystemExit(f'ZIP is {size / 2**20:.1f} MiB > the arena 128 MiB limit')
+    print(f'{args.out} — {len(files)} files, {size / 2**20:.1f} MiB; handshake ok')
     print(f'SHA-256 {digest}')
     print('  ^ this must match the arena submit page after upload, or the '
           'wrong ZIP is live')

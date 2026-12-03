@@ -83,6 +83,9 @@ def main():
                         help='force weighting off (the uniform ablation)')
     parser.add_argument('--score-cap', type=int, default=1536,
                         help='max worlds scored by the belief model per turn')
+    parser.add_argument('--stockfish', default='auto',
+                        help="Stockfish binary path, 'auto' (ZIP root stockfish/, "
+                             "third_party/, PATH) or 'off' (handcrafted kernel only)")
     parser.add_argument('--cfg', action='append', default=[],
                         help='PlannerConfig override key=val (float), repeatable '
                              '— for the parameter sweep (bot/sweep.py)')
@@ -102,12 +105,27 @@ def main():
         overrides[key.strip()] = float(val)   # --cfg sweeps numeric dials only
     # Method C's opponent model uses the same belief ONNX we weight with.
     overrides.setdefault('belief_onnx', args.belief)
+    if args.stockfish != 'off':
+        overrides.setdefault('eval_mode', 'stockfish')
+        overrides.setdefault('sf_path', args.stockfish)
     cfg = for_method(args.method, **overrides)
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
     if weighter is not None:
         print('[bot] belief weighting: ON', file=sys.stderr, flush=True)
+    if cfg.eval_mode == 'stockfish':
+        # Start the engine during init (15 s allowed, ~0.4 s needed) so the
+        # first move pays nothing and the banner is in the handshake stderr.
+        try:
+            from bot.cpp_search import get_searcher
+            from bot.sf_search import get_sf_searcher
+            get_sf_searcher(cfg.sf_path, fallback=get_searcher(),
+                            threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
+                            depth_cap=cfg.sf_depth_cap)
+        except Exception as error:
+            print(f'[bot] eval: handcrafted (stockfish init error: {error})',
+                  file=sys.stderr, flush=True)
     rng = np.random.default_rng(args.seed)
     print('ready', flush=True)
 
@@ -214,10 +232,20 @@ def main():
               f'clock={remaining:.1f} worlds={len(worlds)} tracker={tracker_seconds:.2f}s '
               f'S_after={size} scored={belief_info.get("scored", 0)} '
               f'risk_floor={risk.get("floor", 0):.3f} '
-              f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")}',
+              f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")} '
+              f'{diag.get("sf") or ""}',
               file=sys.stderr, flush=True)
         tracker_seconds = 0.0
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        # The Stockfish I/O thread is non-daemon; without an explicit quit the
+        # process would never exit after the game (or after a crash).
+        try:
+            from bot.sf_search import close_sf
+            close_sf()
+        except Exception:
+            pass

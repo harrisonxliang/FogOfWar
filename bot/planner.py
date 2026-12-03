@@ -313,7 +313,10 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             f"method {cfg.method}: own_worlds='{cfg.own_worlds}' needs P1's "
             "own_worlds(view, K) (Dec 3-5); only tracker worlds run today.")
     deadline = now() + budget_s
-    evals = eval_config or get_eval_config(cfg.eval_mode)
+    # 'stockfish' replaces the per-world SEARCHER, not the cheap reply/truth
+    # evaluators (shortlist + fallback stay handcrafted and instant).
+    evals = eval_config or get_eval_config(
+        'handcrafted' if cfg.eval_mode == 'stockfish' else cfg.eval_mode)
     evals['new_turn']()
     evals = dict(evals, reply=_memoized(evals['reply']),
                  truth=_memoized(evals['truth']))
@@ -325,6 +328,17 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             searcher = get_searcher()
         except Exception:
             searcher = None  # fail-open: Python paths carry the move
+    if cfg.eval_mode == 'stockfish':
+        try:
+            from bot.sf_search import get_sf_searcher
+            sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
+                                 threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
+                                 depth_cap=cfg.sf_depth_cap)
+            if sf is not None:
+                sf.new_turn()
+                searcher = sf
+        except Exception:
+            pass  # fail-open: the kernel (or Python) carries the move
 
     # Risk first: king-loss mass for EVERY legal move over a weighted world
     # sample. Post-mortem Dec 1: mass is a VALUE PENALTY (a 2% death chance
@@ -552,4 +566,5 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                    'vetoed': choice_diag['vetoed']})
             ranked = rank_by_choose_aggregate(deep, deep_values, stage_w)
 
+    diag['sf'] = searcher.stats() if hasattr(searcher, 'stats') else None
     return incumbent, diag

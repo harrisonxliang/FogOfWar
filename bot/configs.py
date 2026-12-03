@@ -52,7 +52,18 @@ class PlannerConfig:
                                     # vs real opponents — fatten the uniform floor)
     epsilon_veto: float = 0.5       # conservative veto epsilon (risk filter)
     selection_mode: str = 'weighted-sample'  # | 'top-k' | 'uniform'
-    eval_mode: str = 'handcrafted'  # | 'sf-hybrid' | 'sf-full' (gates in NOTES §1)
+    eval_mode: str = 'handcrafted'  # | 'stockfish' | 'sf-hybrid' | 'sf-full'
+    # Stockfish per-world value (Dec 3, bot/sf_search.py): V(world, move) comes
+    # from an NNUE engine with a node budget instead of the handcrafted
+    # depth-3..7 kernel. The 31k-replay scan: we win the first piece in 67% of
+    # v4+ games but convert only 50% (top teams 75-85%, median win 85 plies vs
+    # our 47) — conversion is an evaluator problem. entry.py --stockfish auto
+    # sets eval_mode='stockfish'; the kernel stays as the risk filter and the
+    # fail-open fallback. sf_nodes maps planner depths (<=3, 5, 6, >=7).
+    sf_path: str = 'auto'
+    sf_nodes: tuple = (4000, 16000, 32000, 64000)
+    sf_depth_cap: int = 14
+    sf_threads: int = 2             # the arena box has 2 cores; Python waits on the engine
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).

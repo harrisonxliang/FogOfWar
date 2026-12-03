@@ -19,3 +19,6 @@ dist/
 # Compiled tracker core (build with tracker/cpp/build.py or arena/build.sh)
 tracker/cpp/*.dll
 tracker/cpp/*.so
+
+# Stockfish binaries (download: see bot/sf_search.py docstring)
+third_party/
