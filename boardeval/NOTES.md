@@ -587,3 +587,58 @@ The conversion gap is real but must be addressed without touching decisive world
 candidates are (a) lam raised when ahead in material (risk-aversion on MATERIAL
 variance only), (b) a P(win) transform applied only to |cp| < 3000 with decisive
 worlds kept at +-100k. Not shipped.
+
+## Dec 4 — whole-corpus analysis (31.5k games) + our 166 v10 games: where the material goes
+Method: passes over local_games/arena_bulk + local_games/arena (scratchpad scan.py,
+scan2.py, scan3.py, traj2.py, pexposure.py, analysis1-5.py); bands = players'
+current Elo. Our v8-v10 replays were pulled with
+`/api/games?...&player=<playerId>` (name filters return 400).
+1. Anatomy: ~95% of king captures come from a HIDDEN attacker (walk_hid 32-45%:
+   the loser's own move opened the line; ign_hid 51-63%: the attacker arrived
+   unseen). Nobody walks into a visible attack (<1%). But ~75% of losers are
+   already down >=3 when the king falls: the game is decided by MATERIAL under
+   fog; the king capture is the formality. Top bots castle 88% (median ply 17),
+   <1300 bots 20%, we 83%. King deaths at e1/e8: 4-5% strong vs 29% weak.
+2. Top-bot signature (1900+, 10k player-games): all ten open 1.d4 (we 1.Nf3 /
+   1.e4); black replies c6/c5/Nf6 (we e6/Nf6); 4.0 s/move (Knight Vision 0.3 s
+   at 2062 - time is not the lever); median 90 plies; they make the first >=3
+   swing 54-58% and 76% of those are VISIBLE tactics; draw 8%.
+3. Conversion P(win | own first swing): 1900+ 73%, 1500-1700 52%, v10 47% (v8
+   62%). Resilience P(win | their swing): 66% / 36% / 28%. Lead after the first
+   swing: 1900+ +1.6 (+4 plies) -> +2.8 (+30); v10 +1.5 -> +0.5. In our lost
+   games the "swing" was an even trade (lead gone next ply in 98%) and the
+   bleed comes over the following 30 plies.
+4. THE LEAK - net material lost per game by category (victim side, exchanges
+   netted; H = attacker unseen at decision time, V = visible):
+      band        H_recap  H_snipe  V_hang  total  opp.total  balance
+      1500-1700     0.48     3.24    0.61    4.38    3.67      -0.72
+      1900+        -1.01     1.72    0.45    1.11    3.86      +2.75
+      US v10        0.40     5.49    0.69    6.67    2.35      -4.32
+      US v8         0.38     2.88    0.21    3.50    4.17      +0.67
+   v10 loses 5.49 pts/game to hidden snipes of N/B/R that are NOT recaptures
+   (band 3.24, 1900+ 1.72); every other category sits at band level. Top bots
+   get 75% of snipes against them recaptured, we 45%. v10 losses: 8.2/game.
+   Band regression: ~5 score points per point of balance (~35 Elo/point).
+5. Behaviour: our pieces sit on more unseen attack squares (2.38 vs 2.06 per
+   piece; knights 5.05 vs 4.21) and are undefended more often (29% vs 24%);
+   P(free hidden loss) per piece-position 0.59% vs 0.22% (2.7x).
+6. Fit (pexposure.py, 2712 games, 752k piece-positions, K=4 plies): undefended
+   knight P(hidden non-recapture loss) 0.3% at 0 unseen attack squares -> 2.2%
+   (3-4) -> 5.3% (7-9) -> 8.2% (10+); defended pieces' FREE loss 5-10x lower.
+   Logistic odds x1.19-1.26 per square (N/B/R), defended x0.6-0.73. Queen flat
+   (already covered by QUEEN_EXPOSURE_CP). A knight sees its own knight
+   squares, so its exposure is open diagonals/files + the two pawn squares.
+   => PIECE_EXPOSURE_CP N/B 4, R 3 cp per unseen attack square (incl. pawn
+   squares, ranks 2-7), x0.35 if defended; Python + C++ mirrored (parity
+   636x2 ok); configs.piece_exposure (ft_set_piece_exposure). A/B "pexp":
+   defaults vs piece_exposure=0, 16 games, local_games/pexp - PENDING. Judge
+   by score AND by H_snipe net/game per side (scan3 on the replays).
+7. v8 vs v12 head-to-head (arena v8 = 7396c8d in a worktree, own DLL): 7 clean
+   games 4-3 v8 (v8 lost 8.0/game to snipes there, v12 2.3 - self-play does
+   not reproduce the arena H_snipe gap); 10 more running, local_games/
+   v8_vs_v12b (ref piece_exposure=0). Arena-adjusted: v8 perf 1602 [1422,1795]
+   on 24 games, v10 1517 [1438,1590]; same 11 opponents 58% vs 54%.
+8. Openings: within-player comparisons mildly favour 1.d4 (duck 72/63 vs c4;
+   Fogbreakers d4 65% vs Nf3 24%); black vs d4: c6/c5 >= Nf6/d5 (Greek Gift
+   c6 83%; Next c6 60% vs Nf6 47%). Candidate: 1-2 move book (1.d4; vs d4
+   c6/c5; vs e4 c6). Arena-only validation.

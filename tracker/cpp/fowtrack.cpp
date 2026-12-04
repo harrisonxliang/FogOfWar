@@ -581,6 +581,12 @@ struct STables {
     }
 } s_tables_init;
 const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12, S_QEXPOSURE = 6;  // mirror evaluator
+// Piece exposure (mirror evaluator.PIECE_EXPOSURE_*): per unseen square from
+// which an enemy piece could capture a N/B/R (+ the two pawn-attack squares),
+// x S_PEXP_DEF if the piece is defended. S_PIECE_EXPOSURE is the runtime scale
+// (ft_set_piece_exposure; configs.piece_exposure).
+const double S_PEXP_N = 4.0, S_PEXP_B = 4.0, S_PEXP_R = 3.0, S_PEXP_DEF = 0.35;
+static double S_PIECE_EXPOSURE = 1.0;
 // mirror evaluator._exposure: unseen squares from which an enemy piece could
 // attack `sq` now or next move.
 inline int s_exposure(const World& w, int sq, u64 unseen, u64 them, u64 occ) {
@@ -699,8 +705,23 @@ double s_eval(const World& w, int side, bool fog) {
             int q_exposure = 0;
             for (u64 q = w.bb[QUEEN] & w.occ[c]; q; q &= q - 1)
                 q_exposure += s_exposure(w, lsb(q), unseen, them, occ);
+            double p_exposure = 0.0;
+            if (S_PIECE_EXPOSURE != 0.0) {
+                const bool has_pawns = (w.bb[PAWN] & them) != 0;
+                const u64 pawn_src = ~(RANK_MASK[0] | RANK_MASK[7]);
+                const int ptypes[3] = {KNIGHT, BISHOP, ROOK};
+                const double pcp[3] = {S_PEXP_N, S_PEXP_B, S_PEXP_R};
+                for (int t = 0; t < 3; t++)
+                    for (u64 b = w.bb[ptypes[t]] & w.occ[c]; b; b &= b - 1) {
+                        const int s = lsb(b);
+                        int ex = s_exposure(w, s, unseen, them, occ);
+                        if (has_pawns) ex += popcnt(PAWN_ATT[c][s] & unseen & pawn_src);
+                        if (ex) p_exposure += pcp[t] * ex * (attackers_bb(w, s, c) ? S_PEXP_DEF : 1.0);
+                    }
+            }
             score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
-                             - S_EXPOSURE * exposure - S_QEXPOSURE * q_exposure);
+                             - S_EXPOSURE * exposure - S_QEXPOSURE * q_exposure
+                             - S_PIECE_EXPOSURE * p_exposure);
         }
     }
     return score;
@@ -857,6 +878,7 @@ FT_API void ft_stats(void* h, long long* out) {
 
 // ---- search kernel exports (P3; board as the same 11-u64 field layout) ----
 FT_API void ft_set_endgame(int on) { S_ENDGAME_ON = on != 0; }
+FT_API void ft_set_piece_exposure(double scale) { S_PIECE_EXPOSURE = scale; }
 FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {
     World w = from_fields(fields);
     return s_eval(w, side ? WHITE : BLACK, fog != 0);

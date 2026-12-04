@@ -92,6 +92,11 @@ class PlannerConfig:
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
     endgame_terms: float = 0.0
+    # Piece exposure (Dec 4): penalty per unseen square from which a hidden
+    # enemy piece could capture a N/B/R (x0.35 if defended). Corpus: v10 lost
+    # 5.5 pts/game to hidden snipes of non-pawn pieces vs 1.7 for 1900+ bots.
+    # 1.0 = fitted magnitudes (4/4/3 cp per square); 0 = off (v12 behaviour).
+    piece_exposure: float = 1.0
     # Win-probability aggregation (decide.aggregate): cp per logit unit at
     # midgame. CORPUS fit (4677 decisive arena games, 167k samples): logit
     # P(win) = 0.40 per pawn of lead overall; by phase 433 cp (plies 10-30),

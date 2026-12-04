@@ -57,6 +57,19 @@ def add_plausibility(log_weights, worlds, side, cfg):
         return log_weights
 
 
+def set_piece_exposure(scale: float) -> None:
+    """Mirror configs.piece_exposure into the Python evaluator and the kernel."""
+    try:
+        import boardeval.evaluator as evaluator
+        evaluator.PIECE_EXPOSURE_SCALE = float(scale)
+        from bot.cpp_search import _get
+        lib = _get()
+        if lib is not None and hasattr(lib, 'ft_set_piece_exposure'):
+            lib.ft_set_piece_exposure(float(scale))
+    except Exception:
+        pass
+
+
 def set_endgame_terms(on: bool) -> None:
     """Mirror configs.endgame_terms into the Python evaluator and the kernel."""
     try:
@@ -169,6 +182,7 @@ def main():
     tracker_seconds = 0.0  # spent on observations since our last move
     recent_ucis = []  # our last few moves, for the oscillation discourager
     set_endgame_terms(cfg.endgame_terms > 0)
+    set_piece_exposure(cfg.piece_exposure)
     repeat_counts = {}  # (observation, uci) -> times played (draw steering)
     last_value = 0.0    # planner's aggregate value of our last move (cp)
     last_observation = ''

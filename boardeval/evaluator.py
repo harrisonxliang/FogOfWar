@@ -159,6 +159,18 @@ EXPOSURE_CP = 12
 # mostly unseen knight squares): corpus P(queen taken by a HIDDEN piece within 6
 # plies) 0.44% at 0 squares -> 1.5-2.0% at 1-6 (odds x1.185/square). Half weight.
 QUEEN_EXPOSURE_CP = 6
+# Piece exposure (Dec 4; corpus fit scratchpad pexposure.py, 2712 games / 752k
+# piece-positions): P(N/B/R taken by a HIDDEN, non-recapturing attacker within
+# 4 plies) rises from 0.3% at 0 unseen attack squares to 5-8% at 7+ for an
+# undefended piece; a DEFENDED piece's free-loss rate is 5-10x lower (the
+# sniper is recaptured). v10 lost 5.5 pts/game to such snipes vs 1.7 for the
+# 1900+ bots and 3.2 for its own Elo band — the single largest material leak.
+# Per unseen attack square (knight squares, open rays, and the two pawn-attack
+# squares, each gated on the enemy owning that piece type); x0.35 if defended.
+PIECE_EXPOSURE_CP = {chess.KNIGHT: 4.0, chess.BISHOP: 4.0, chess.ROOK: 3.0}
+PIECE_EXPOSURE_DEFENDED = 0.35
+PIECE_EXPOSURE_SCALE = 1.0   # runtime toggle (configs.piece_exposure); mirrored by ft_set_piece_exposure
+_PAWN_SRC = ~(chess.BB_RANK_1 | chess.BB_RANK_8) & chess.BB_ALL   # pawns never stand on ranks 1/8
 KEY_PIECES = {chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN, chess.KING}
 
 
@@ -234,8 +246,23 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
             q = (queens & -queens).bit_length() - 1
             q_exposure += _exposure(board, q, unseen, them, occ)
             queens &= queens - 1
+        p_exposure = 0.0
+        if PIECE_EXPOSURE_SCALE:
+            has_pawns = bool(board.pawns & them)
+            for ptype, cp in PIECE_EXPOSURE_CP.items():
+                bb = board.pieces_mask(ptype, color)
+                while bb:
+                    sq = (bb & -bb).bit_length() - 1
+                    ex = _exposure(board, sq, unseen, them, occ)
+                    if has_pawns:
+                        ex += (chess.BB_PAWN_ATTACKS[color][sq] & unseen & _PAWN_SRC).bit_count()
+                    if ex:
+                        p_exposure += cp * ex * (PIECE_EXPOSURE_DEFENDED
+                                                 if board.is_attacked_by(color, sq) else 1.0)
+                    bb &= bb - 1
         total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen
-                         - EXPOSURE_CP * exposure - QUEEN_EXPOSURE_CP * q_exposure)
+                         - EXPOSURE_CP * exposure - QUEEN_EXPOSURE_CP * q_exposure
+                         - PIECE_EXPOSURE_SCALE * p_exposure)
     return total
 
 

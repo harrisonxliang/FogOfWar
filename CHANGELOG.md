@@ -32,6 +32,8 @@ or differential suites.
 | Dec 3 | v11 | Evaluator | Queen exposure -6 cp/unseen attack square | CORPUS 1492 games: hidden queen loss 0.44% -> 1.5-2% | 556922e |
 | Dec 3 | v11 | Sampling | Threat-aware round-1 shortlist: union with top-m by breadth B_full (visible pawn on d7 / Bxc2 loss) | POS (bhfup82p) | 928a1f4 |
 | Dec 3 | v11 | Time | MOVE_CAP 7.5 s (v10 ended games with 70-140 s unused) | ARENA v10 profile | 556922e |
+| Dec 4 | v13 | Evaluator | Piece exposure: N/B 4 cp, R 3 cp per unseen square a hidden enemy piece could capture from (knight squares, open rays, pawn squares), x0.35 if defended; Python + C++ mirrored, toggle configs.piece_exposure | CORPUS fit 2712 games/752k piece-positions; v10 lost 5.49 pts/game to hidden snipes of N/B/R vs 1.72 (1900+) and 3.24 (own band); AB pexp PENDING | (this commit) |
+| Dec 4 | - | Analysis | Whole-corpus + v10 forensics: material decides (75% of losers down >=3 at the kill), 95% of kills by hidden attackers, conversion 47% vs 73% (1900+), the leak is hidden snipes of non-pawn pieces; top bots all open 1.d4 | CORPUS (NOTES Dec 4) | - |
 
 ## Arena record by version
 v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 14-10 (perf 1602, CI 1422-1795, field 1514) · v9 2-12 · v10 69-2-95 (perf 1517, CI 1438-1590, field 1573; Elo 1360 -> 1472; on the 11 opponents both faced v8 58% vs v10 54%: no evidence v8 was stronger) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget)
