@@ -34,7 +34,7 @@ or differential suites.
 | Dec 3 | v11 | Time | MOVE_CAP 7.5 s (v10 ended games with 70-140 s unused) | ARENA v10 profile | 556922e |
 
 ## Arena record by version
-v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 9-5 · v9 0-8 · v10 35-45 (Elo 1360 -> 1446) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget)
+v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 14-10 (perf 1602, CI 1422-1795, field 1514) · v9 2-12 · v10 69-2-95 (perf 1517, CI 1438-1590, field 1573; Elo 1360 -> 1472; on the 11 opponents both faced v8 58% vs v10 54%: no evidence v8 was stronger) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget)
 
 ## In progress (Dec 3 night) — see bottom entries as they land
 1. Choice: win-probability aggregation (sigmoid of cp, scale fitted on CORPUS material-lead -> result).
