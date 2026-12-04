@@ -34,7 +34,7 @@ or differential suites.
 | Dec 3 | v11 | Time | MOVE_CAP 7.5 s (v10 ended games with 70-140 s unused) | ARENA v10 profile | 556922e |
 
 ## Arena record by version
-v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 9-5 · v9 0-8 · v10 35-45 (Elo 1360 -> 1446)
+v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 9-5 · v9 0-8 · v10 35-45 (Elo 1360 -> 1446) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget)
 
 ## In progress (Dec 3 night) — see bottom entries as they land
 1. Choice: win-probability aggregation (sigmoid of cp, scale fitted on CORPUS material-lead -> result).
@@ -56,3 +56,5 @@ v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 9-5 · v9 0-8 · v
 | Dec 3 | v12 | Choice | diag['value'] (draw-steering input) decoupled from the WP aggregate: plain weighted cp mean of the chosen row | design (the certainty-equivalent runs lower under uncertainty) | (this commit) |
 | Dec 3 | v12 | Belief | Opening prior smoothing alpha 0.1 -> 1.0 (unseen worlds were 11x down-weighted vs seen-once; held-out gain equal) | CORPUS; AB wp_prior 5-11 | (this commit) |
 | Dec 4 | - | Choice | Win-probability aggregation REJECTED (A/B wp_only vs v11 cfg: 3-13, first piece 6 vs 10, sniped while ahead 2). Mechanism: in cp space one sampled king-capture world (+100k) dominates a move's mean (the bot hunts fog snipes = how we win) and one king-loss world forbids a move (paranoia that compensates the belief's under-count of hidden attackers); P(win) space erases both. wp_scale default 0, code kept for a decisive-worlds-weighted variant | AB | (this commit) |
+| Dec 4 | v12 | Belief | Opening prior (a=1) SHIPS: A/B prior_only vs v11 cfg 11-5, first piece 10/16 vs 6/16, 0 losses while ahead | AB | (this commit) |
+| Dec 4 | v12 | Packaging | v12 = v11 + opening prior + plausibility prior (T2=50) + adaptive engine budget + breadth cost fix; WP aggregate and opponent-view model present but off | AB + CORPUS + ARENA stderr | (this commit) |
