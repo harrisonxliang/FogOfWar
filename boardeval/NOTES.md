@@ -701,3 +701,10 @@ between v8 and v12 hurts even without Stockfish. Bisect vs v8, one knob each:
 belief_temp=1 (k13_T1), breadth=0 (k13_nobreadth), opening_prior=0 +
 plaus_temp=0 (k13_nopriors). Candidates not yet toggleable: K/Q exposure
 terms (compiled constants), threat-aware shortlist, 3-s opening cap.
+
+## Dec 4 — capture risk A/B: 7-3-2 (score 0.667, 12 games, both sides v13tree, piece_exposure 0)
+Poisoned-capture losses (H_recap net) fell 1.75 -> 0.83 pts/game on the cand
+side; pure snipes unchanged within noise (5.9 vs 4.7); the penalty fired at
+>= 100 cp on 4-27 moves per game. First positive evaluator-side A/B since the
+opening prior. Caveat: tested on the v12 machinery; must be re-run on whatever
+base the bisect vs v8 selects before it ships.
