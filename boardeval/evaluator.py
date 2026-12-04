@@ -169,6 +169,7 @@ QUEEN_EXPOSURE_CP = 6
 # squares, each gated on the enemy owning that piece type); x0.35 if defended.
 PIECE_EXPOSURE_CP = {chess.KNIGHT: 4.0, chess.BISHOP: 4.0, chess.ROOK: 3.0}
 PIECE_EXPOSURE_DEFENDED = 0.35
+KQ_EXPOSURE_SCALE = 1.0      # runtime toggle for the king/queen exposure terms (configs.kq_exposure)
 PIECE_EXPOSURE_SCALE = 1.0   # runtime toggle (configs.piece_exposure); mirrored by ft_set_piece_exposure
 _PAWN_SRC = ~(chess.BB_RANK_1 | chess.BB_RANK_8) & chess.BB_ALL   # pawns never stand on ranks 1/8
 KEY_PIECES = {chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN, chess.KING}
@@ -261,7 +262,7 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
                                                  if board.is_attacked_by(color, sq) else 1.0)
                     bb &= bb - 1
         total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen
-                         - EXPOSURE_CP * exposure - QUEEN_EXPOSURE_CP * q_exposure
+                         - KQ_EXPOSURE_SCALE * (EXPOSURE_CP * exposure + QUEEN_EXPOSURE_CP * q_exposure)
                          - PIECE_EXPOSURE_SCALE * p_exposure)
     return total
 

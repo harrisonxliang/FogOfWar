@@ -79,7 +79,7 @@ class PlannerConfig:
     # top-3 worlds carry 60% of the mass on average = overconfident), T=2 +0.76,
     # T=3 +0.82, T=5 +0.68. Applied as log_weights / belief_temp before sampling,
     # aggregation and the risk veto.
-    belief_temp: float = 3.0
+    belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *
     # (B_full - B_sample), B = kernel quiescence over the full scored world set.
     # 0 disables. breadth_worlds caps the full-set pass (top weight), and the
@@ -96,6 +96,14 @@ class PlannerConfig:
     # enemy piece could capture a N/B/R (x0.35 if defended). Corpus: v10 lost
     # 5.5 pts/game to hidden snipes of non-pawn pieces vs 1.7 for 1900+ bots.
     # 1.0 = fitted magnitudes (4/4/3 cp per square); 0 = off (v12 behaviour).
+    # Dec 4 knobs. Defaults = v12 behaviour; the bisect vs v8 sets the finals.
+    kq_exposure: float = 1.0      # king/queen exposure terms (0 = v8)
+    delta_prune: float = 1.0      # C++ qsearch delta pruning (0 = v8)
+    opening_cap: float = 3.0      # per-move cap for our first 5 moves (0 = off = v8)
+    shortlist_threat: float = 1.0 # threat-aware shortlist union (0 = v8)
+    capture_risk: float = 0.6     # bot/capture_risk.py fog-SEE penalty (A/B 7-3-2 on T=3, 5-3 on T=1; T1+crisk vs v12 6-4)
+    opening_book: float = 1.0     # 1.d4 / 1...c6 (corpus; arena-only validation, v13)
+    sf_max_worlds: float = 0      # Stockfish only when |S| <= this (0 = always)
     piece_exposure: float = 0.0   # A/B pexp 6-9 (15 valid games): pieces sat safer (exposure 2.01 vs 2.28) but the bot sniped half as much; OFF
     # Win-probability aggregation (decide.aggregate): cp per logit unit at
     # midgame. CORPUS fit (4677 decisive arena games, 167k samples): logit

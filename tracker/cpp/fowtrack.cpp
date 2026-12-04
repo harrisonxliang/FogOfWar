@@ -587,6 +587,8 @@ const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12, S_QEXPOSURE = 6
 // (ft_set_piece_exposure; configs.piece_exposure).
 const double S_PEXP_N = 4.0, S_PEXP_B = 4.0, S_PEXP_R = 3.0, S_PEXP_DEF = 0.35;
 static double S_PIECE_EXPOSURE = 1.0;
+static double S_KQ_EXPOSURE = 1.0;   // ft_set_kq_exposure
+static bool S_DELTA_ON = true;       // ft_set_delta: qsearch delta pruning
 // mirror evaluator._exposure: unseen squares from which an enemy piece could
 // attack `sq` now or next move.
 inline int s_exposure(const World& w, int sq, u64 unseen, u64 them, u64 occ) {
@@ -720,7 +722,7 @@ double s_eval(const World& w, int side, bool fog) {
                     }
             }
             score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
-                             - S_EXPOSURE * exposure - S_QEXPOSURE * q_exposure
+                             - S_KQ_EXPOSURE * (S_EXPOSURE * exposure + S_QEXPOSURE * q_exposure)
                              - S_PIECE_EXPOSURE * p_exposure);
         }
     }
@@ -798,7 +800,7 @@ double s_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int 
     // positional terms the stand-pat eval carries.
     const double DELTA_MARGIN = S_PIECE[PAWN];
     for (const Move& m : mv) {
-        if (!evade) {
+        if (!evade && S_DELTA_ON) {
             int victim = type_at(w, m.to);
             if (victim != KING) {
                 double gain = (victim < 0 ? 0.0 : S_PIECE[victim]) + DELTA_MARGIN;
@@ -879,6 +881,8 @@ FT_API void ft_stats(void* h, long long* out) {
 // ---- search kernel exports (P3; board as the same 11-u64 field layout) ----
 FT_API void ft_set_endgame(int on) { S_ENDGAME_ON = on != 0; }
 FT_API void ft_set_piece_exposure(double scale) { S_PIECE_EXPOSURE = scale; }
+FT_API void ft_set_kq_exposure(double scale) { S_KQ_EXPOSURE = scale; }
+FT_API void ft_set_delta(int on) { S_DELTA_ON = on != 0; }
 FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {
     World w = from_fields(fields);
     return s_eval(w, side ? WHITE : BLACK, fog != 0);

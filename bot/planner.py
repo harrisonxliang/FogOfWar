@@ -344,7 +344,11 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             searcher = get_searcher()
         except Exception:
             searcher = None  # fail-open: Python paths carry the move
-    if cfg.eval_mode == 'stockfish':
+    # |S|-gated Stockfish (Dec 4): the engine when few worlds remain (tactics
+    # decide), the fog-aware kernel otherwise. sf_max_worlds = 0 -> always.
+    use_sf = cfg.eval_mode == 'stockfish' and (
+        cfg.sf_max_worlds <= 0 or len(worlds) <= cfg.sf_max_worlds)
+    if use_sf:
         try:
             from bot.sf_search import get_sf_searcher
             sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
@@ -480,7 +484,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 picked[0], side, allowed, evals['reply'], m,
                 penalties=penalties)
             slots = short_diag['slots']
-            if bp is not None:
+            if bp is not None and cfg.shortlist_threat > 0:
                 # Threat-aware shortlist (Dec 3, arena bhfup82p: with a visible
                 # pawn on d7 attacking our rook the bot grabbed a pawn and lost
                 # the rook to dxc8=R). The cheap shortlist ranks on ONE world; the

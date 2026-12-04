@@ -57,6 +57,22 @@ def add_plausibility(log_weights, worlds, side, cfg):
         return log_weights
 
 
+def set_kernel_toggles(cfg) -> None:
+    """King/queen exposure scale and qsearch delta pruning (Python + kernel)."""
+    try:
+        import boardeval.evaluator as evaluator
+        evaluator.KQ_EXPOSURE_SCALE = float(cfg.kq_exposure)
+        from bot.cpp_search import _get
+        lib = _get()
+        if lib is not None:
+            if hasattr(lib, 'ft_set_kq_exposure'):
+                lib.ft_set_kq_exposure(float(cfg.kq_exposure))
+            if hasattr(lib, 'ft_set_delta'):
+                lib.ft_set_delta(1 if cfg.delta_prune > 0 else 0)
+    except Exception:
+        pass
+
+
 def set_piece_exposure(scale: float) -> None:
     """Mirror configs.piece_exposure into the Python evaluator and the kernel."""
     try:
@@ -183,6 +199,7 @@ def main():
     recent_ucis = []  # our last few moves, for the oscillation discourager
     set_endgame_terms(cfg.endgame_terms > 0)
     set_piece_exposure(cfg.piece_exposure)
+    set_kernel_toggles(cfg)
     repeat_counts = {}  # (observation, uci) -> times played (draw steering)
     last_value = 0.0    # planner's aggregate value of our last move (cp)
     last_observation = ''
@@ -244,7 +261,8 @@ def main():
             # Opening cap: arena logs showed 10-13 s burned per move on plies
             # 1-10 (tiny |S|, nothing at stake), leaving rounds=1 through the
             # middlegame where games are decided. Save it for later.
-            budget = min(budget, 3.0)
+            if cfg.opening_cap > 0:
+                budget = min(budget, cfg.opening_cap)
         # Low-|S| cap (v7.1, after a 34 s opening move vs Instructors): when
         # the tracker is near-certain of the board, a full depth-7 deep
         # schedule on 1-2 worlds can blow tens of seconds for little gain.
@@ -276,11 +294,35 @@ def main():
             if seen:
                 extra[mv] = (-70.0 * seen if losing
                              else max(extra.get(mv, 0.0), 70.0 * seen))
-        uci, diag = plan_move(
-            worlds, legal, side, cfg, budget, rng,
-            danger_index=0 if tracker.danger() else None,
-            log_weights=log_weights, extra_penalties=extra,
-            ply=getattr(weighter, 'ply', our_move_count * 2))
+        # Fog SEE hedge for captures (Dec 4, bot/capture_risk.py): P(hidden
+        # recapture | destination exposure in OUR observation) x capturer value.
+        if cfg.capture_risk > 0:
+            try:
+                from bot.capture_risk import capture_risk_penalties
+                crisk = capture_risk_penalties(last_observation, side, legal, worlds, cfg.capture_risk)
+                for mv, cp in crisk.items():
+                    extra[mv] = extra.get(mv, 0.0) + cp
+                big = [f'{mv.uci()}-{cp:.0f}' for mv, cp in crisk.items() if cp >= 100]
+                if big:
+                    print('[bot] crisk ' + ' '.join(big), file=sys.stderr, flush=True)
+            except Exception as error:
+                print(f'[bot] capture risk failed ({error})', file=sys.stderr, flush=True)
+        # One-move opening book (Dec 4, corpus): every 1900+ bot opens 1.d4;
+        # as black 1...c6 scores 72% vs e4 / 56% vs d4 for 1800+ players while
+        # our 1...Nf6 went 25% / 36% in arena v12 (black 5-11-2). Arena-only.
+        book = None
+        if cfg.opening_book > 0 and our_move_count == 0:
+            want = 'd2d4' if side else 'c7c6'
+            book = next((mv for mv in legal if mv.uci() == want), None)
+        if book is not None:
+            uci, diag = book.uci(), {'book': want, 'completed_rounds': 0, 'value': 0.0}
+            print(f'[bot] book {uci}', file=sys.stderr, flush=True)
+        else:
+            uci, diag = plan_move(
+                worlds, legal, side, cfg, budget, rng,
+                danger_index=0 if tracker.danger() else None,
+                log_weights=log_weights, extra_penalties=extra,
+                ply=getattr(weighter, 'ply', our_move_count * 2))
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)
