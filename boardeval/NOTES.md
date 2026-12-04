@@ -672,3 +672,18 @@ current Elo. Our v8-v10 replays were pulled with
   (3) Editing bot/ or boardeval/ in a tree with a running A/B contaminates the
   games started after the edit (each game spawns fresh processes) - develop in
   a worktree while matches run.
+
+## Dec 4 — belief calibration BY |S| (calib2.py, 60 games, 2310 positions, live pipeline)
+Hypothesis "T=1 at small |S|" is WRONG. Mean log P(true world), uniform vs T:
+    |S| 2-4:   unif -0.93 | T=1 -1.25 | T=2 -0.91 | T=3 -0.83   (mass on truth 0.55 at every T)
+    |S| 5-8:   unif -1.86 | T=1 -1.61 | T=3 -1.24
+    |S| 9-32:  unif -2.82 | T=1 -2.92 | T=3 -2.11
+    |S| >= 33: T=3 best by 0.3-1.0 nats; T=1 at or below uniform.
+T=3 is right everywhere (T=5 was worse overall earlier). At |S| <= 8 the capmark
+model barely beats uniform (truth gets 55% / 48%): the Sausage loss (qxuc7rqn
+ply 15, |S|=4, truth = white queen on e2 after ...Nxe4, 39% mass, Qe4 was the
+EV move under that belief and lost the queen) is a MODEL limit. Handoff to P1:
+small-|S| positions are where a move-plausibility signal ("Qe2 attacks the
+knight") would pay most; the opponent-view kernel plausibility prior adds
+nothing there (full -0.83 vs raw -0.83). Planner side: nothing to tune; the
+gamble was rational given the numbers it was handed.
