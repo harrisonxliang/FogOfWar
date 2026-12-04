@@ -326,6 +326,38 @@ struct Tracker {
     std::vector<std::string> history;  // "o<64 chars>" | "m<from>,<to>,<promo>"
     long long stat_capped = 0, stat_truncated = 0, stat_candidates = 0;
     std::vector<Move> moves;  // scratch
+    // Belief prior for likelihood-ordered capping (ft_set_prior). Per ORIGINAL
+    // square: log P(empty-of-enemy), log P(enemy P..K) — the capmark model's
+    // marginals for the CURRENT view. Without it, capping is uniform random.
+    // Diagnosis (Dec 3): every time the true board left S (48/48 in 92 v4+
+    // games, 28 games affected, median ply 50) it was cut by the uniform cap;
+    // at |S| = cap the truth survived only 37% of decisions.
+    bool has_prior = false;
+    double prior[64][7];
+    double keep_top = 0.7;  // share of the cap filled by top-scored worlds; rest uniform
+
+    double prior_score(const World& w, u64 unseen) const {
+        const u64 theirs = w.occ[!side];
+        double s = 0.0;
+        for (u64 b = unseen; b; b &= b - 1) s += prior[lsb(b)][0];
+        for (int t = 0; t < 6; t++)
+            for (u64 b = w.bb[t] & theirs & unseen; b; b &= b - 1) {
+                const int q = lsb(b);
+                s += prior[q][t + 1] - prior[q][0];
+            }
+        return s;
+    }
+
+    // Reorder v so the highest-prior worlds come first (stable for ties).
+    void order_by_prior(std::vector<World>& v, u64 unseen) const {
+        std::vector<std::pair<double, size_t>> sc(v.size());
+        for (size_t i = 0; i < v.size(); i++) sc[i] = {-prior_score(v[i], unseen), i};
+        std::stable_sort(sc.begin(), sc.end());
+        std::vector<World> out;
+        out.reserve(v.size());
+        for (auto& p : sc) out.push_back(v[p.second]);
+        v.swap(out);
+    }
 
     Tracker(int side_, u64 seed) : side(side_), rng(seed) { worlds.push_back(start_position()); }
 
@@ -354,9 +386,23 @@ struct Tracker {
         return true;
     }
 
-    void cap_in_place(std::vector<World>& v, long long limit) {
+    void cap_in_place(std::vector<World>& v, long long limit, u64 unseen = 0) {
         if (limit <= 0 || (long long)v.size() <= limit) return;
         stat_capped++;
+        if (has_prior && unseen) {
+            // Likelihood-ordered cap: the top keep_top*limit worlds by prior
+            // score, then a uniform sample of the remainder (robust when the
+            // model is confidently wrong). Result is ordered best-first, so a
+            // time-truncated expansion next ply reaches likely parents first.
+            order_by_prior(v, unseen);
+            long long top = std::max(1LL, (long long)(keep_top * (double)limit));
+            for (long long i = top; i < limit; i++) {
+                std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
+                std::swap(v[i], v[d(rng)]);
+            }
+            v.resize(limit);
+            return;
+        }
         for (long long i = 0; i < limit; i++) {
             std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
             std::swap(v[i], v[d(rng)]);
@@ -395,7 +441,17 @@ struct Tracker {
         std::vector<size_t> order(in.size());
         for (size_t i = 0; i < order.size(); i++) order[i] = i;
         const bool timed = budget_s > 0;
-        if (timed) std::shuffle(order.begin(), order.end(), rng);
+        if (timed && has_prior) {
+            // Time-truncated expansion reaches the likeliest parents first
+            // (scored against the new view's unseen squares — a close proxy:
+            // only the opponent's one moved piece differs).
+            std::vector<std::pair<double, size_t>> sc(in.size());
+            for (size_t i = 0; i < in.size(); i++) sc[i] = {-prior_score(in[i], ~m.visible), i};
+            std::stable_sort(sc.begin(), sc.end());
+            for (size_t i = 0; i < order.size(); i++) order[i] = sc[i].second;
+        } else if (timed) {
+            std::shuffle(order.begin(), order.end(), rng);
+        }
         const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
             std::chrono::duration<double>(timed ? budget_s : 0));
 
@@ -432,7 +488,7 @@ struct Tracker {
                 if (seen.insert(child).second) out.push_back(child);
             }
         }
-        cap_in_place(out, limit);
+        cap_in_place(out, limit, ~m.visible);
         return out;
     }
 
@@ -461,7 +517,8 @@ struct Tracker {
         } else {
             worlds = expand(worlds, m, budget_s, cap);
         }
-        cap_in_place(worlds, cap);
+        cap_in_place(worlds, cap, ~m.visible);
+        has_prior = false;  // a prior is valid for ONE observation only
         prev_obs.assign(obs, 64);
         return (long long)worlds.size();
     }
@@ -814,6 +871,16 @@ double s_search(const World& w, SearchCtx& ctx, int depth, double alpha, double 
 FT_API void* ft_new(int side, unsigned long long seed) { return new Tracker(side ? WHITE : BLACK, seed); }
 FT_API void ft_free(void* h) { delete static_cast<Tracker*>(h); }
 FT_API void ft_set_cap(void* h, long long cap) { static_cast<Tracker*>(h)->cap = cap; }
+// Belief prior for the NEXT ft_update only: 64x7 log-probs, row = original
+// square, col 0 = no enemy piece, cols 1..6 = enemy P,N,B,R,Q,K. keep_top in
+// (0,1] = share of the cap filled by top-scored worlds (rest uniform).
+FT_API void ft_set_prior(void* h, const double* table, double keep_top) {
+    auto* t = static_cast<Tracker*>(h);
+    for (int s = 0; s < 64; s++)
+        for (int c = 0; c < 7; c++) t->prior[s][c] = table[s * 7 + c];
+    t->keep_top = std::min(1.0, std::max(0.0, keep_top));
+    t->has_prior = true;
+}
 FT_API long long ft_update(void* h, const char* obs, double budget_s) { return static_cast<Tracker*>(h)->update(obs, budget_s); }
 FT_API long long ft_record_move(void* h, int from, int to, int promo) { return static_cast<Tracker*>(h)->record_move(from, to, promo); }
 FT_API long long ft_size(void* h) { return (long long)static_cast<Tracker*>(h)->worlds.size(); }
