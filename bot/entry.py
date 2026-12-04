@@ -40,6 +40,10 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 # lost to hidden attackers the 8-world sample missed (rlkq4lbn ply 49).
 # Opponents spend ~4.3 s/move flat. Never binds at 60+1.
 MOVE_CAP = 6.0
+# Belief prior for the tracker's cap (CppTracker.set_prior) is computed only
+# when S is already this large: ~20 ms per forward pass, and small sets can't
+# reach the 100k cap in one expansion often enough to matter.
+PRIOR_MIN_S = 5000
 
 
 def budget_for(remaining: float, increment: float) -> float:
@@ -149,14 +153,21 @@ def main():
         if len(line) == 64 and set(line) <= OBSERVATION_CHARACTERS:
             last_observation = line
             started = time.monotonic()
-            tracker.update(line)
+            # Belief state first, so a large S can be capped by likelihood
+            # instead of uniformly (the uniform cap dropped the true board in
+            # 28/92 v4+ games; with the prior, 16/92 — truth-in-S 92->97%).
             if weighter is not None:
                 try:
                     weighter.observe(line)
+                    if (tracker.size() >= PRIOR_MIN_S
+                            and hasattr(weighter, 'log_marginals')
+                            and hasattr(tracker, 'set_prior')):
+                        tracker.set_prior(weighter.log_marginals())
                 except Exception as error:
                     print(f'[bot] belief state failed ({error}); weighting OFF',
                           file=sys.stderr, flush=True)
                     weighter = None
+            tracker.update(line)
             tracker_seconds += time.monotonic() - started
             continue
         try:
