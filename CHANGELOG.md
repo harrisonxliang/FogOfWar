@@ -37,6 +37,9 @@ or differential suites.
 | Dec 4 | - | Evaluator | Head-to-head arena v8 (kernel) vs v12 (SF hybrid), 17 games at 60+1: v8 10-7; v12 loses after making the first swing in 7/10 losses; queen grabs recaptured by hidden pieces | AB (local_games/v8_vs_v12*) | - |
 | Dec 4 | v13? | Choice | Capture-risk penalty on capture moves: P(hidden recapture by destination exposure in our observation) x capturer value x 0.8, scale 0.6 (bot/capture_risk.py, v13 worktree) | CORPUS fit 3000 games/33k captures; **AB crisk 7-3-2 (0.667)**, poisoned-capture losses 1.75 -> 0.83 pts/game; re-test on the final base | v13tree cf392ec |
 | Dec 4 | v13? | Time | Time manager v4: horizon = max(12, 50 - moves played) instead of /16; ~5.2 s flat to move 45 at 180+2 (v12 arena games ended at 13-37 s after 100+ plies, 2 repetition draws) | ARENA v12 clocks; **AB tm4 at 180+2: 0-3-1 -> REJECTED** (final clocks equal; flat spend just moved depth out of the opening) | v13tree cf392ec only |
+| Dec 4 | v13 | Belief | belief_temp 3 -> 1: T=3 wins calibration (log-loss) but loses decisions; kernel bot T=3 4-8 vs v8, T=1 7-5; SF hybrid + T=1 6-0 (running) vs v8 | AB bisect vs v8 worktree (NOTES Dec 4 finals) | pending |
+| Dec 4 | - | Evaluator | Stockfish gated to |S|<=16 vs kernel-only: 6-2-4 (engine earns its cost when the position is nearly known); full hybrid kept since SF+T=1 beats v8 | AB sfgate | v13c |
+| Dec 4 | - | Analysis | Anchor (all post-v8 knobs off) 5-7 vs v8: the toggles account for the v8->v12 difference | AB | v13d |
 
 ## Arena record by version
 v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 14-10 (perf 1602, CI 1422-1795, field 1514) · v9 2-12 · v10 69-2-95 (perf 1517, CI 1438-1590, field 1573; Elo 1360 -> 1472; on the 11 opponents both faced v8 58% vs v10 54%: no evidence v8 was stronger) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget)

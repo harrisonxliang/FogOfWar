@@ -708,3 +708,20 @@ side; pure snipes unchanged within noise (5.9 vs 4.7); the penalty fired at
 >= 100 cp on 4-27 moves per game. First positive evaluator-side A/B since the
 opening prior. Caveat: tested on the v12 machinery; must be re-run on whatever
 base the bisect vs v8 selects before it ships.
+
+## Dec 4 — bisect vs v8, finals (12 games each, 60+1, cand = our tree vs the real v8 worktree)
+    kernel13 (v12 machinery, no SF, T=3)      4-8
+    + belief_temp=1 (everything else v12)     7-5
+    anchor: every post-v8 knob off (incl T=1) 5-7   (toggles cover the diff; no hidden change)
+    sfgate: SF only at |S|<=16 vs kernel-only 6-2-4 (both T=3)
+    SF hybrid + T=1 vs v8                     6-0 after 6 (running)
+    exposure off / breadth off (T=3)          4-5-1 / 5-5 after 10 (noise)
+Reading: the v8->v12 regression is the belief TEMPERATURE. T=3 maximises log
+P(true world) (calibration, every |S|) but the planner does not consume a
+log-loss: it samples 16 worlds and vetoes/averages over them, and a flattened
+posterior spreads the sample over implausible worlds (paranoid vetoes, diluted
+values). T=1 commits to the model's ranking, which is what decisions need. The
+Stockfish per-world value is NOT the problem once the belief is sharp: SF+T=1
+beats v8 outright and SF at small |S| beats the kernel 6-2-4. v13 = v12 with
+belief_temp=1 (+ one-move book; capture risk if crisk_sfT1 confirms).
+Shipping test running: sfT1_vs_v12 (24 games).
