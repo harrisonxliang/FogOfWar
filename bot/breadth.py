@@ -35,7 +35,7 @@ _TRIED = False
 # Running cost estimate (seconds per world x move pair), used by the planner to
 # size the full-set pass to a fraction of the move budget. Starts at the dev-box
 # figure and tracks the machine it runs on (the arena box is 2-3x slower).
-_SEC_PER_PAIR = 45e-6
+_SEC_PER_PAIR = 100e-6   # arena measured 58-238 us/pair (dev box 30-45)
 
 
 def sec_per_pair() -> float:

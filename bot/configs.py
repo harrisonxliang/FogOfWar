@@ -64,6 +64,9 @@ class PlannerConfig:
     sf_nodes: tuple = (4000, 16000, 32000, 64000)
     sf_depth_cap: int = 14
     sf_threads: int = 2             # the arena box has 2 cores; Python waits on the engine
+    # Target wall time per depth-3 engine call; node budgets scale to hit it on
+    # the arena box (7.9 ms/call measured there at 4000 nodes vs 3 ms locally).
+    sf_target_ms: float = 3.5
     # Hybrid (Dec 3, after the plain-SF A/B went 7-9 vs the kernel): Stockfish
     # knows chess, not fog. The kernel's leaf eval carries two FoW terms
     # (evaluator.fog_terms: unseen attackers on a king = the snipe weapon that
@@ -84,7 +87,7 @@ class PlannerConfig:
     # move budget (~45 us per world x move pair on the dev box).
     breadth: float = 1.0
     breadth_worlds: int = 512
-    breadth_budget_frac: float = 0.2
+    breadth_budget_frac: float = 0.15
     # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
@@ -111,7 +114,7 @@ class PlannerConfig:
     # log(count + alpha) per world from the 31k-replay corpus. Held-out gain
     # over capmark/3 alone +0.36 nats on the true world. 0 = off.
     opening_prior: float = 1.0
-    opening_alpha: float = 0.1
+    opening_alpha: float = 1.0   # a=0.1 over-sharpened (A/B wp_prior 5-11); held-out gain equal at a=1
     opp_view_nodes: int = 2000
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision

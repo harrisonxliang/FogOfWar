@@ -349,7 +349,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             from bot.sf_search import get_sf_searcher
             sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
                                  threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
-                                 depth_cap=cfg.sf_depth_cap, fog=cfg.sf_fog)
+                                 depth_cap=cfg.sf_depth_cap, fog=cfg.sf_fog,
+                                 target_ms=cfg.sf_target_ms)
             if sf is not None:
                 sf.new_turn()
                 searcher = sf
