@@ -739,3 +739,8 @@ arena-only). Everything else unchanged (SF hybrid, T.A. shortlist, breadth,
 K/Q exposure, priors, adaptive budget, 7.5 s cap). Shipped toggles stay in
 configs for later bisects: kq_exposure, delta_prune, opening_cap,
 shortlist_threat, sf_max_worlds, piece_exposure (0).
+Final (Dec 4 13:00): SF hybrid + T=1 vs v12 (T=3) 15-8-1 over 24 (0.646); capture
+risk on the T=1 base 8-4; T1+crisk vs v12 8-4. v13 shipped: main 385e60c, ZIP
+SHA 926b961e. Harness note: 60+1 self-play is first-mover heavy (white won 14/17
+in v8-v12) and time-compressed (rounds=1 on most moves); treat 12-game results
+as +-14% and only trust effects that repeat across opponents (v8 AND v12).
