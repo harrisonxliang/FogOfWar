@@ -642,3 +642,33 @@ current Elo. Our v8-v10 replays were pulled with
    Fogbreakers d4 65% vs Nf3 24%); black vs d4: c6/c5 >= Nf6/d5 (Greek Gift
    c6 83%; Next c6 60% vs Nf6 47%). Candidate: 1-2 move book (1.d4; vs d4
    c6/c5; vs e4 c6). Arena-only validation.
+
+## Dec 4 morning — piece exposure REJECTED (A/B 6-9); v8 vs v12 head-to-head; harness pitfalls
+- pexp (defaults vs piece_exposure=0, 60+1, 15 valid games): cand 6-9. The term
+  did what it was built to do to PLACEMENT (mean unseen attack squares per piece
+  2.01 vs 2.28, knights 4.12 vs 4.88, undefended 30% vs 36%) but the cand lost
+  MORE to hidden snipes (7.2 vs 4.3 pts/game) and sniped the ref's pieces at
+  less than half the rate (P(hidden loss) per ref piece-position 0.78% vs 1.88%
+  for cand pieces). A piece that attacks into the fog is by definition exposed:
+  taxing exposure taxes our own sniping more than it saves. Default 0; code kept
+  (configs.piece_exposure) for a possible defended-only or endgame-only variant.
+- v8 (7396c8d worktree, kernel bot) vs v12 (SF hybrid), 17 valid games at 60+1:
+  v8 10-7. White won 14/17 (self-play at 60+1 is first-mover heavy). v12's 10
+  losses: in 7 it made the first swing and still ended <= -3 (median ply 92) -
+  the arena conversion failure reproduces vs v8. Queen pattern: v12's queen
+  grabs (QxPh / QxBh / QxNh) answered by RxQ / QxQ / NxQh (poisoned captures).
+- Capture-risk fit (capturerisk.py, 3000 games, 33k captures with no VISIBLE
+  attacker on the destination): P(hidden recapture) by destination exposure in
+  the capturer's own observation: Q x minor 2.5% (ex 0) -> 30% (ex 8+), Q x pawn
+  -> 27% with E[net] -0.65 (a losing grab on average), R x minor -> 56%, B/N x
+  minor -> 63-66% (even trades the sampled worlds may show as +3). Implemented
+  as a per-move penalty (v13tree bot/capture_risk.py, configs.capture_risk 0.6
+  = P x capturer value x 0.8 x 0.6); A/B "crisk" running (both sides v13tree).
+- Harness pitfalls: (1) a git worktree lacks the untracked third_party/stockfish
+  binary -> the bot silently prints "eval: handcrafted (stockfish not found)";
+  check the banner of every worktree build (tm4 was relaunched because of this).
+  (2) Laptop sleep mid-game -> the side to move forfeits on time at resume;
+  games with reason "Time forfeit" and < 40 plies are excluded (abstats.py).
+  (3) Editing bot/ or boardeval/ in a tree with a running A/B contaminates the
+  games started after the edit (each game spawns fresh processes) - develop in
+  a worktree while matches run.

@@ -96,7 +96,7 @@ class PlannerConfig:
     # enemy piece could capture a N/B/R (x0.35 if defended). Corpus: v10 lost
     # 5.5 pts/game to hidden snipes of non-pawn pieces vs 1.7 for 1900+ bots.
     # 1.0 = fitted magnitudes (4/4/3 cp per square); 0 = off (v12 behaviour).
-    piece_exposure: float = 1.0
+    piece_exposure: float = 0.0   # A/B pexp 6-9 (15 valid games): pieces sat safer (exposure 2.01 vs 2.28) but the bot sniped half as much; OFF
     # Win-probability aggregation (decide.aggregate): cp per logit unit at
     # midgame. CORPUS fit (4677 decisive arena games, 167k samples): logit
     # P(win) = 0.40 per pawn of lead overall; by phase 433 cp (plies 10-30),
