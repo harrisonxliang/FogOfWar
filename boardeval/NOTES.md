@@ -687,3 +687,17 @@ small-|S| positions are where a move-plausibility signal ("Qe2 attacks the
 knight") would pay most; the opponent-view kernel plausibility prior adds
 nothing there (full -0.83 vs raw -0.83). Planner side: nothing to tune; the
 gamble was rational given the numbers it was handed.
+
+## Dec 4 — time manager v4 REJECTED at 180+2 (0-3-1); kernel13 vs v8 bisect started
+tm4 (horizon = max(12, 50 - moves played), ~5.2 s flat) vs the /16 + 7.5 s cap
+manager, real 180+2 clock, both SF hybrid: cand 0-3-1. Final clocks were nearly
+EQUAL in every game (57/54, 32/33, 10/14 s): a flat 5.2 s and a 7.5-s-early /
+~3-s-late schedule integrate to the same total by move 40, so v4 only moved
+depth from the opening to moves that never came, and lost. The v12 arena
+clocks (13-37 s left after 100+ plies) are the intended full spend, not a
+fault; the repetition draws were positional. Time management is NOT a lever.
+kernel13 (= v12 machinery with --stockfish off) vs v8: 2-6 after 8 -> something
+between v8 and v12 hurts even without Stockfish. Bisect vs v8, one knob each:
+belief_temp=1 (k13_T1), breadth=0 (k13_nobreadth), opening_prior=0 +
+plaus_temp=0 (k13_nopriors). Candidates not yet toggleable: K/Q exposure
+terms (compiled constants), threat-aware shortlist, 3-s opening cap.
