@@ -54,6 +54,7 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
     # built by belief/build_opening_prior.py. Missing -> the bot fails open.
     prior = ROOT / 'belief' / 'opening_prior.npz'
     if prior.exists():
+        (dest / 'belief').mkdir(parents=True, exist_ok=True)
         shutil.copy(prior, dest / 'belief' / 'opening_prior.npz')
     else:
         print('WARNING: belief/opening_prior.npz missing - opening prior will be OFF', file=sys.stderr)
