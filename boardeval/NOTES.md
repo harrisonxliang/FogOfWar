@@ -725,3 +725,17 @@ Stockfish per-world value is NOT the problem once the belief is sharp: SF+T=1
 beats v8 outright and SF at small |S| beats the kernel 6-2-4. v13 = v12 with
 belief_temp=1 (+ one-move book; capture risk if crisk_sfT1 confirms).
 Shipping test running: sfT1_vs_v12 (24 games).
+
+## Dec 4 — v13 decision (all W-L-D, 60+1 arena-timing harness)
+    SF hybrid + T=1 vs v8            9-3   (v12 = T=3 scored 7-10 vs v8)
+    SF hybrid + T=2 vs v8            8-4
+    SF hybrid + T=1 vs v12 (T=3)     9-5-1 after 15 of 24 (started 1-3: poisoned captures)
+    T=1 + capture risk vs v12        6-4 after 10
+    capture risk on the T=1 base     5-3 after 8  (7-3-2 on the T=3 base earlier)
+    kernel bisect leftovers: priors off 5-7 (keep priors), endgame terms on 2-8 (keep off),
+    exposure off 6-5-1 / breadth off 6-6 (noise -> keep v12 settings)
+v13 = v12 + belief_temp 1.0 + capture_risk 0.6 + one-move book (1.d4 / 1...c6,
+arena-only). Everything else unchanged (SF hybrid, T.A. shortlist, breadth,
+K/Q exposure, priors, adaptive budget, 7.5 s cap). Shipped toggles stay in
+configs for later bisects: kq_exposure, delta_prune, opening_cap,
+shortlist_threat, sf_max_worlds, piece_exposure (0).
