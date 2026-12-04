@@ -566,3 +566,24 @@ oku9y7m7 e7g6: rounds=2 at 22k worlds (1536 scored, 8 sampled) - a close call
 (values within 15 cp) decided by sampling; the belief had no mass on Bh4. Also
 seen: tracker=1.8-2.0 s on 100k-capped expansions (the cap costs a third of the
 budget on those moves) - a tracker-side item for Christine.
+
+## Dec 4 — win-probability aggregation: REJECTED, and why (important for the write-up)
+Split A/B, WP aggregate alone vs the v11 configuration: 3-13 (0.188); first piece
+won 6/16 vs 10/16; two losses while ahead in material. The theory ("average P(win),
+not cp") assumes a calibrated belief and a per-world payoff that is what it looks
+like. Neither holds in FoW:
+- A sampled world in which our move CAPTURES THEIR KING is +100k cp. In the cp
+  mean, 1 such world in 16 adds +6250 cp - the move is played almost regardless of
+  the rest. In P(win) space it adds 1/16. The cp distortion is a "hunt fog snipes"
+  heuristic, and our wins ARE fog snipes (median 47 plies). The realised value of a
+  hidden king attack exceeds its one-step belief mass: the fog-blind opponent does
+  not see it, so the threat persists and compounds over several moves.
+- A sampled world in which we LOSE the king is -100k: in cp space one such world
+  forbids the move (unless all moves have one). In P(win) space a 6% belief risk is
+  a 6% cost and gets accepted - but the belief under-counts hidden attackers (the
+  true world often carries <5% of the mass), so "6%" is frequently 20-30%. The cp
+  paranoia compensates a miscalibrated belief.
+The conversion gap is real but must be addressed without touching decisive worlds:
+candidates are (a) lam raised when ahead in material (risk-aversion on MATERIAL
+variance only), (b) a P(win) transform applied only to |cp| < 3000 with decisive
+worlds kept at +-100k. Not shipped.

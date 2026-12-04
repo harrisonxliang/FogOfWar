@@ -97,7 +97,13 @@ class PlannerConfig:
     # P(win) = 0.40 per pawn of lead overall; by phase 433 cp (plies 10-30),
     # 281 (30-60), 190 (60+) per logit unit; +1 pawn = 65% win, +2 = 79%.
     # planner.wp_scale_for(ply) applies the phase factors. 0 = plain cp mean.
-    wp_scale: float = 280.0
+    # REJECTED as default (A/B wp_only 3-13): in cp space one sampled king-capture
+    # world (+100k) dominates the mean -> the bot hunts fog snipes, and one king-
+    # loss world (-100k) forbids a move -> extreme paranoia. Both distortions are
+    # what wins FoW (our wins ARE snipes; our belief under-counts hidden
+    # attackers). In P(win) space a snipe world is worth 1/K and a 6% belief
+    # risk is accepted. Kept as a config for a decisive-worlds-weighted variant.
+    wp_scale: float = 0.0
     # Plausibility prior on world weights: + kernel eval from the OPPONENT's
     # view / plaus_temp (strong opponents' hidden pieces sit where they are
     # useful). 0 = off. Fitted on the corpus with the belief temperature.
