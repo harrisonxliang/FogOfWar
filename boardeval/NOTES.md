@@ -754,3 +754,20 @@ nats, black +0.81 (mass on truth 0.135 vs 0.111); at T=1 white +0.17, black -0.2
 The black-view belief is ~20% less informative, not broken (sampler un-flips
 p[MIRROR] correctly). Not enough to explain a 34-point gap -> next: |S| and
 search depth by colour, and the nature of black's hanging pieces (forks vs misses).
+
+## Dec 5 — belief-guided world selection (the black fix)
+Tracker replay of the v12 build's 66 arena games: as black the opening |S| is
+~10x white's (log10 2.73 vs 1.83 over our first 10 moves; one extra unknown
+opponent move all game); 35% of black moves exceed the 1536 score cap (23%
+white) and 34% run capped/truncated. Above the cap score_worlds kept a UNIFORM
+RANDOM 1536 -> the true world was in the planner's set with probability
+1536/|S|. Fix (bot/beliefs.py score_fields + top-k, tracker.dump_fields via
+ft_dump): score EVERY world from the kernel bitboards (numpy, ~0.1 s at 100k)
+and keep the top-1536 by capmark log-prob (+128 random, danger world first).
+Measured on 437 corpus positions with 1536 < |S| <= 20000 (topk.py):
+    |S| 1.5k-4k:  P(truth kept) 0.96 vs random 0.66   (median rank of truth 101)
+    |S| 4k-10k:   0.91 vs 0.26                          (124)
+    |S| 10k-20k:  0.77 vs 0.11                          (221)
+Same for white and black views (0.89 each). Unit test: 98% of belief mass kept
+vs 12% on a 4.4k-world position. A/Bs (12 games each): topk vs random, v13+topk
+vs v8, v13+topk vs the live v12 settings — running (2-1, 4-0, 4-0 early).
