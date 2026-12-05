@@ -179,6 +179,9 @@ def main():
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
     if weighter is not None:
+        weighter.topk = cfg.belief_topk > 0
+        weighter.topk_random = int(cfg.belief_topk_random)
+    if weighter is not None:
         print('[bot] belief weighting: ON', file=sys.stderr, flush=True)
     if cfg.eval_mode == 'stockfish':
         # Start the engine during init (15 s allowed, ~0.4 s needed) so the
@@ -346,7 +349,7 @@ def main():
         print(f'[bot] ply move={uci} rounds={diag["completed_rounds"]} '
               f'cpp={1 if diag.get("cpp") else 0} '
               f'clock={remaining:.1f} worlds={len(worlds)} tracker={tracker_seconds:.2f}s '
-              f'S_after={size} scored={belief_info.get("scored", 0)} '
+              f'S_after={size} scored={belief_info.get("scored", 0)}{"/topk" if belief_info.get("topk") else ""} '
               f'risk_floor={risk.get("floor", 0):.3f} '
               f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")} '
               f'{diag.get("sf") or ""} '

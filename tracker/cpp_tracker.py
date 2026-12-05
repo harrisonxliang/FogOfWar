@@ -111,6 +111,24 @@ class LazyWorlds(Sequence):
         self._first = first  # index swapped into position 0 (danger world)
         self._cache = {}
 
+    @property
+    def tracker(self):
+        return self._t
+
+    @property
+    def danger_raw(self):
+        """Raw tracker index of the world shown at position 0."""
+        return self._first if self._first else 0
+
+    def lazy_index(self, raw: int) -> int:
+        """Position in this view of raw tracker index `raw`."""
+        if self._first:
+            if raw == self._first:
+                return 0
+            if raw == 0:
+                return self._first
+        return raw
+
     def __len__(self):
         return self._n
 
@@ -193,6 +211,18 @@ class CppTracker:
 
     def worlds(self):
         return LazyWorlds(self, first=self.danger_index())
+
+    def dump_fields(self):
+        """All worlds as an (n, 11) uint64 array in the kernel's field layout
+        (pawns, knights, bishops, rooks, queens, kings, occ_w, occ_b, castling,
+        ep, turn). One bulk copy; ~9 MB at the 100k cap."""
+        import numpy as np
+        n = self.size()
+        buf = np.empty((max(n, 1), 11), dtype=np.uint64)
+        if n:
+            got = self.lib.ft_dump(self.handle, buf.ctypes.data_as(ctypes.POINTER(ctypes.c_ulonglong)), n)
+            n = int(got)
+        return buf[:n]
 
     def danger_index(self):
         if self._danger is None:

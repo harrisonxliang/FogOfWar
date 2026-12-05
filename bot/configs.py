@@ -79,6 +79,10 @@ class PlannerConfig:
     # top-3 worlds carry 60% of the mass on average = overconfident), T=2 +0.76,
     # T=3 +0.82, T=5 +0.68. Applied as log_weights / belief_temp before sampling,
     # aggregation and the risk veto.
+    # Belief-guided truncation above the score cap (bot/beliefs.py): keep the
+    # most believed worlds instead of a uniform random 1536. 0 = old behaviour.
+    belief_topk: float = 1.0
+    belief_topk_random: float = 128
     belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *
     # (B_full - B_sample), B = kernel quiescence over the full scored world set.

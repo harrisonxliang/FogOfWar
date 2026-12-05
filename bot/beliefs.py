@@ -156,10 +156,72 @@ class CapmarkWeighter:
         return log_probs[unseen[None, :], enemy[:, unseen]].sum(axis=1) \
             .astype(np.float64)
 
+    # Belief-guided truncation (Dec 4): when |S| exceeds the score cap the old
+    # path kept a UNIFORM RANDOM subset, so at |S| = 46k the true world was in
+    # the planner's set with probability 1536/46k. Arena replay of the v12
+    # build: 35% of our moves as BLACK (23% as white) were above the cap - the
+    # black side carries one extra unknown opponent move all game. Scoring
+    # every world from the kernel's bitboards is a few numpy ops (the model's
+    # marginals are per square), so keep the most believed worlds instead.
+    topk = True
+    topk_random = 128   # random extras kept for diversity (never only the top)
+
+    def score_fields(self, fields, view=None):
+        """Capmark log-probs for an (n, 11) uint64 field array; identical to
+        score_boards() on the same worlds (unit-tested), vectorised."""
+        if view is None:
+            view = self.tracker.features()
+        probs = self.belief.marginals(view)
+        log_probs = np.log(np.maximum(probs, 1e-12))
+        unseen = np.array([i for i, ch in enumerate(view.obs) if ch == '?'],
+                          dtype=np.int64)
+        n = fields.shape[0]
+        if len(unseen) == 0 or n == 0:
+            return np.zeros(n)
+        enemy_occ = fields[:, 7] if self.side else fields[:, 6]
+        classes = np.zeros((n, 64), dtype=np.uint8)
+        for t in range(6):   # pawns..kings -> enemy classes 1..6
+            bb = (fields[:, t] & enemy_occ).astype(np.uint64)
+            bits = np.unpackbits(bb.view(np.uint8).reshape(n, 8), axis=1, bitorder='little')
+            classes += bits * np.uint8(t + 1)
+        return log_probs[unseen[None, :], classes[:, unseen]].sum(axis=1).astype(np.float64)
+
     def score_worlds(self, worlds, rng, max_scored: int = 1536):
         total = len(worlds)
         if total == 0:
             return [], None, {'total': 0, 'scored': 0}
+        tracker = getattr(worlds, 'tracker', None)
+        if total > max_scored and self.topk and tracker is not None \
+                and hasattr(tracker, 'dump_fields'):
+            try:
+                fields = tracker.dump_fields()
+                if fields.shape[0] == total:
+                    scores = self.score_fields(fields)
+                    danger = worlds.danger_raw
+                    k = max_scored
+                    m = min(int(self.topk_random), k // 4)
+                    order = np.argsort(-scores, kind='stable')
+                    chosen = [danger]
+                    seen = {danger}
+                    for raw in order[:k - m]:
+                        raw = int(raw)
+                        if raw not in seen:
+                            chosen.append(raw); seen.add(raw)
+                        if len(chosen) >= k - m:
+                            break
+                    rest = [int(i) for i in order[k - m:] if int(i) not in seen]
+                    if m and rest:
+                        pick = rng.choice(np.arange(len(rest)), size=min(m, len(rest)), replace=False)
+                        chosen += [rest[int(i)] for i in sorted(pick)]
+                    boards = [worlds[worlds.lazy_index(raw)] for raw in chosen]
+                    lw = scores[np.array(chosen, dtype=np.int64)]
+                    return boards, lw, {'total': total, 'scored': len(boards),
+                                        'all_scored': int(total), 'topk': True,
+                                        'top_mass': float(np.exp(lw - lw.max()).sum()
+                                                          / np.exp(scores - lw.max()).sum())}
+            except Exception as error:  # fail open to the random subset
+                print(f'[bot] top-k world selection failed ({error}); random subset',
+                      file=sys.stderr, flush=True)
         if total <= max_scored:
             indices = range(total)
         else:
