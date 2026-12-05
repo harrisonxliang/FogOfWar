@@ -744,3 +744,13 @@ risk on the T=1 base 8-4; T1+crisk vs v12 8-4. v13 shipped: main 385e60c, ZIP
 SHA 926b961e. Harness note: 60+1 self-play is first-mover heavy (white won 14/17
 in v8-v12) and time-compressed (rounds=1 on most moves); treat 12-game results
 as +-14% and only trust effects that repeat across opponents (v8 AND v12).
+
+## Dec 4 — colour asymmetry (v12 build, 66 arena games at one field): white 70%, black 36%
+Population first-move edge in balanced pairings is 55/45; our self-play 62/38.
+As black we win 1.27 pts/game of material (3.61 as white), hang pieces to VISIBLE
+attackers 1.30/g (0.36 as white), convert 42% (71%) and recover 30% (64%).
+Belief by viewer colour (calib3, 60 games): gain over uniform at T=3 white +1.00
+nats, black +0.81 (mass on truth 0.135 vs 0.111); at T=1 white +0.17, black -0.27.
+The black-view belief is ~20% less informative, not broken (sampler un-flips
+p[MIRROR] correctly). Not enough to explain a 34-point gap -> next: |S| and
+search depth by colour, and the nature of black's hanging pieces (forks vs misses).
