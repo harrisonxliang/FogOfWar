@@ -771,3 +771,9 @@ Measured on 437 corpus positions with 1536 < |S| <= 20000 (topk.py):
 Same for white and black views (0.89 each). Unit test: 98% of belief mass kept
 vs 12% on a 4.4k-world position. A/Bs (12 games each): topk vs random, v13+topk
 vs v8, v13+topk vs the live v12 settings — running (2-1, 4-0, 4-0 early).
+Dec 5 01:50: v13+topk vs v8 FINAL 11-1 (10-1 valid; one laptop-sleep forfeit).
+Progression vs the same v8 tree: v12 settings 7-10 -> T=1 9-3 -> T=1 + capture
+risk + book + top-k 10-1. The isolated topk-vs-random self-play test fires on
+only 0-21 moves per game at 60+1 (|S| collapses fast in self-play), so its
+score (5-3 valid so far) carries little information; the arena at 180+2 with
+23-35% of moves above the cap is the real test.
