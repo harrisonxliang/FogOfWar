@@ -864,3 +864,8 @@ Vision: at equal material, seeing more squares than the opponent is 60% (+5..+11
 (-4..0) vs 33% (<= -10); in the regression one square of vision ~ 0.1-0.14 pawn.
 Residual fit (result ~ Stockfish eval of the true board + fog features) running
 (residualfit.py); it decides whether vision deserves a term on top of the engine.
+keep_top on the SAME 70 v11-build games (truthloss_v15.py, ONLY_ON): 0.7 W 0.6% / B 4.8%
+(games with any absence 3% / 23%), 0.5 0.7% / 7.8% (3% / 26%), 0.3 1.0% / 5.7% (6% / 28%).
+The 18 lost v14 games favour 0.5 (one game), the 70-game set favours 0.7 (black); pooled
+over ~3600 moves 0.7 is best (3.1% absent vs 3.9%) -> tracker_keep_top stays 0.7; knob kept.
+v15 ZIP rebuilt: SHA 7b390b2dcaca5448e2ab6b9fb537549da623691b9177e5247d3e90e4e77a5ae9.

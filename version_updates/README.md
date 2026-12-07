@@ -7,7 +7,7 @@ shipped, and how the version did in the arena.
 
 | Note | Arena label | Built from | Live (EST) | Games | W-L-D | White / Black | Avg opp | Perf | Elo | One line |
 |---|---|---|---|---|---|---|---|---|---|---|
-| [v15.md](v15.md) | v15 (candidate, not yet uploaded) | `ed78b0b` + keep_top knob | - | - | - | - | - | - | - | likelihood-ordered tracker cap: true world kept on 98.6% of moves in v14's lost games vs 82.4% |
+| [v15.md](v15.md) | v15 (candidate, not yet uploaded) | `ed78b0b` + keep_top knob | - | - | - | - | - | - | - | likelihood-ordered tracker cap: true world kept on 96.3% of moves in v14's lost games vs 82.4% |
 | [v14.md](v14.md) | **v14** (live) | `3f17332` (code `e7781aa`) | Dec 7 02:16 - | 50 | 32-18-0 (64%) | 17-8 / 15-10 | 1544 | 1715 | 1459 -> 1543 | belief-guided world selection above the score cap: the black fix |
 | [v12.md](v12.md) | v12 (= internal v13) | `385e60c` | Dec 4 13:51 - 17:19 | 28 | 8-20-0 (29%) | 5-9 / 3-11 | 1715 | 1526 | 1503 -> 1512 | belief temperature 1, capture-risk penalty, one-move book |
 | [v11.md](v11.md) | v11 (= internal v12) | `9ac041a` | Dec 4 04:33 - Dec 6 21:49 | 366 | 148-213-5 (41%) | 86-94-3 / 62-119-2 | 1608 | 1530 | 1472 -> 1568 peak -> 1476 | opening + plausibility priors, adaptive engine budget, queen exposure, threat shortlist |
