@@ -44,6 +44,17 @@ or differential suites.
 | Dec 4 | - | Evaluator | Stockfish gated to |S|<=16 vs kernel-only: 6-2-4 (engine earns its cost when the position is nearly known); full hybrid kept since SF+T=1 beats v8 | AB sfgate | v13c |
 | Dec 4 | - | Analysis | Anchor (all post-v8 knobs off) 5-7 vs v8: the toggles account for the v8->v12 difference | AB | v13d |
 
+## v14 release note (Dec 5 build, ZIP SHA-256 199991c7869ed3c6a77f98386bf109b36597a600669b47ad49ed4cd5dc6374be)
+
+Base: v12 (arena label v11: Stockfish-19 per-world hybrid, exact C++ tracker, capmark belief, threat-aware shortlist, breadth control variate, opening + plausibility priors, adaptive engine budget, 7.5 s move cap). Four changes:
+
+1. **Belief temperature 3 -> 1** (`configs.belief_temp`). T=3 maximises log P(true world) but the planner samples 16 worlds and averages; a flattened posterior spreads the sample over implausible worlds. Bisect vs the real v8 tree: kernel bot T=3 4-8, T=1 7-5; Stockfish hybrid + T=1 9-3 vs v8 and 15-8-1 vs the T=3 setting over 24 games.
+2. **Capture-risk penalty** (`bot/capture_risk.py`, `configs.capture_risk` 0.6): every capture move is charged P(hidden recapture | exposure of the destination in our own observation) x capturer value x 0.8, fitted on 33k corpus captures (queen x pawn at high exposure is a losing move on average). A/B 7-3-2 on the T=3 base, 8-4 on the T=1 base; poisoned-capture losses 1.75 -> 0.83 pts/game.
+3. **One-move book** (`configs.opening_book`): 1.d4 as white, 1...c6 as black. Every 1900+ bot opens 1.d4; 1...c6 scores 72% vs e4 / 56% vs d4 for 1800+ players; our 1...Nf6 went 25% / 36%. Arena-only validation.
+4. **Belief-guided world selection** (`bot/beliefs.py` score_fields, `tracker.dump_fields`, `configs.belief_topk`): above the 1536-world score cap, every world is scored from the kernel's bitboards in numpy and the most believed 1536 (+128 random) are kept instead of a uniform random subset. Root cause of black's 36% vs white's 70%: black carries one extra unknown opponent move, its opening world sets are ~10x larger, 35% of black moves were above the cap and the true world survived the random cut with probability 1536/|S|. Measured on 437 corpus positions: true world kept 96% / 91% / 77% at |S| 1.5-4k / 4-10k / 10-20k vs 66% / 26% / 11% before. Confirmation: v14 vs v8 10-1, vs the v12 settings 7-4 (W-L-D, 60+1 self-play).
+
+Also in the tree, OFF by default: piece exposure (A/B 6-9), time manager v4 (0-3-1), win-probability aggregation (3-13), opponent-view engine model, bisect toggles (kq_exposure, delta_prune, opening_cap, shortlist_threat, sf_max_worlds). All W-L-D figures are 12-game matches unless stated; treat single matches as +-14%.
+
 ## Arena record by version
 v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 14-10 (perf 1602, CI 1422-1795, field 1514) · v9 2-12 · v10 69-2-95 (perf 1517, CI 1438-1590, field 1573; Elo 1360 -> 1472; on the 11 opponents both faced v8 58% vs v10 54%: no evidence v8 was stronger) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget; arena 16-18-2 after 36, Elo 1472 -> 1495, white 11-7 / black 5-11-2) · v13 (belief_temp 1, capture risk, book; ZIP SHA 926b961e, built 385e60c)
 
