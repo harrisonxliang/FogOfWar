@@ -43,6 +43,9 @@ def _get():
     if hasattr(lib, 'ft_set_piece_exposure'):
         lib.ft_set_piece_exposure.argtypes = [ctypes.c_double]
         lib.ft_set_piece_exposure.restype = None
+    if hasattr(lib, 'ft_set_invisible_attack'):
+        lib.ft_set_invisible_attack.argtypes = [ctypes.c_double]
+        lib.ft_set_invisible_attack.restype = None
     if hasattr(lib, 'ft_set_kq_exposure'):
         lib.ft_set_kq_exposure.argtypes = [ctypes.c_double]
         lib.ft_set_kq_exposure.restype = None

@@ -777,3 +777,16 @@ risk + book + top-k 10-1. The isolated topk-vs-random self-play test fires on
 only 0-21 moves per game at 60+1 (|S| collapses fast in self-play), so its
 score (5-3 valid so far) carries little information; the arena at 180+2 with
 23-35% of moves above the cap is the real test.
+
+## Dec 7 — novel-term measurements (corpus, 1500 games; scratchpad invisible.py / invisible2.py)
+INVISIBLE ATTACK (our piece attacks their non-pawn piece from a square outside
+their vision): n=28,550; captured next move 26.9%, of which recaptured 35%.
+Seen-square attacks: n=13,464; captured 52.8%, recaptured 52% (trades). A
+standing unseen attack is a mostly free piece on demand -> evaluator term
+INVISIBLE_ATTACK 0.08 x value (configs.invisible_attack, default 0, A/B pending),
+symmetric (also charges hidden attacks on our pieces). BAIT (our visible piece
+attacked, defended only by pieces they cannot see): taken 10-15%; when the
+cheapest attacker is worth >= the victim the net is +0.12 per taken bait =
++0.013 per position (negligible); when it is worth less, -2.99 per taken bait =
+-0.46 per position (that is just exposure). Bait term REJECTED. Tracker
+truth-loss measurement (truthloss.py) running.

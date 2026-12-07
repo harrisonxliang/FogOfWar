@@ -588,6 +588,8 @@ const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12, S_QEXPOSURE = 6
 const double S_PEXP_N = 4.0, S_PEXP_B = 4.0, S_PEXP_R = 3.0, S_PEXP_DEF = 0.35;
 static double S_PIECE_EXPOSURE = 1.0;
 static double S_KQ_EXPOSURE = 1.0;   // ft_set_kq_exposure
+const double S_INVIS_ATT = 0.08;      // mirror evaluator.INVISIBLE_ATTACK
+static double S_INVIS_SCALE = 0.0;    // ft_set_invisible_attack
 static bool S_DELTA_ON = true;       // ft_set_delta: qsearch delta pruning
 // mirror evaluator._exposure: unseen squares from which an enemy piece could
 // attack `sq` now or next move.
@@ -707,6 +709,14 @@ double s_eval(const World& w, int side, bool fog) {
             int q_exposure = 0;
             for (u64 q = w.bb[QUEEN] & w.occ[c]; q; q &= q - 1)
                 q_exposure += s_exposure(w, lsb(q), unseen, them, occ);
+            double inv_attack = 0.0;
+            if (S_INVIS_SCALE != 0.0) {
+                // our pieces attacking their non-pawn pieces from squares outside their vision
+                for (u64 tg = w.occ[!c] & ~w.bb[PAWN] & ~w.bb[KING]; tg; tg &= tg - 1) {
+                    const int t = lsb(tg);
+                    if (attackers_bb(w, t, c) & ~vis[!c]) inv_attack += S_INVIS_ATT * S_PIECE[type_at(w, t)];
+                }
+            }
             double p_exposure = 0.0;
             if (S_PIECE_EXPOSURE != 0.0) {
                 const bool has_pawns = (w.bb[PAWN] & them) != 0;
@@ -723,7 +733,8 @@ double s_eval(const World& w, int side, bool fog) {
             }
             score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
                              - S_KQ_EXPOSURE * (S_EXPOSURE * exposure + S_QEXPOSURE * q_exposure)
-                             - S_PIECE_EXPOSURE * p_exposure);
+                             - S_PIECE_EXPOSURE * p_exposure
+                             + S_INVIS_SCALE * inv_attack);
         }
     }
     return score;
@@ -882,6 +893,7 @@ FT_API void ft_stats(void* h, long long* out) {
 FT_API void ft_set_endgame(int on) { S_ENDGAME_ON = on != 0; }
 FT_API void ft_set_piece_exposure(double scale) { S_PIECE_EXPOSURE = scale; }
 FT_API void ft_set_kq_exposure(double scale) { S_KQ_EXPOSURE = scale; }
+FT_API void ft_set_invisible_attack(double scale) { S_INVIS_SCALE = scale; }
 FT_API void ft_set_delta(int on) { S_DELTA_ON = on != 0; }
 FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {
     World w = from_fields(fields);

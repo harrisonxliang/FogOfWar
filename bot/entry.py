@@ -62,11 +62,14 @@ def set_kernel_toggles(cfg) -> None:
     try:
         import boardeval.evaluator as evaluator
         evaluator.KQ_EXPOSURE_SCALE = float(cfg.kq_exposure)
+        evaluator.INVISIBLE_ATTACK_SCALE = float(cfg.invisible_attack)
         from bot.cpp_search import _get
         lib = _get()
         if lib is not None:
             if hasattr(lib, 'ft_set_kq_exposure'):
                 lib.ft_set_kq_exposure(float(cfg.kq_exposure))
+            if hasattr(lib, 'ft_set_invisible_attack'):
+                lib.ft_set_invisible_attack(float(cfg.invisible_attack))
             if hasattr(lib, 'ft_set_delta'):
                 lib.ft_set_delta(1 if cfg.delta_prune > 0 else 0)
     except Exception:

@@ -169,6 +169,14 @@ QUEEN_EXPOSURE_CP = 6
 # squares, each gated on the enemy owning that piece type); x0.35 if defended.
 PIECE_EXPOSURE_CP = {chess.KNIGHT: 4.0, chess.BISHOP: 4.0, chess.ROOK: 3.0}
 PIECE_EXPOSURE_DEFENDED = 0.35
+# Invisible attacks (Dec 7, corpus 1500 games / 42k attacked pieces): a non-pawn
+# piece attacked from a square its owner cannot see is captured next move 27% of
+# the time and only 35% of those are recaptured (seen-square attacks: 53% taken,
+# 52% recaptured = trades). Credit the standing option at ~8% of the target's
+# value; symmetric, so it also charges hidden attacks on OUR pieces (the
+# generalisation of HIDDEN_ATTACKER_CP from the king to every piece).
+INVISIBLE_ATTACK = 0.08
+INVISIBLE_ATTACK_SCALE = 0.0   # runtime toggle (configs.invisible_attack); 0 = off until A/B
 KQ_EXPOSURE_SCALE = 1.0      # runtime toggle for the king/queen exposure terms (configs.kq_exposure)
 PIECE_EXPOSURE_SCALE = 1.0   # runtime toggle (configs.piece_exposure); mirrored by ft_set_piece_exposure
 _PAWN_SRC = ~(chess.BB_RANK_1 | chess.BB_RANK_8) & chess.BB_ALL   # pawns never stand on ranks 1/8
@@ -247,6 +255,15 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
             q = (queens & -queens).bit_length() - 1
             q_exposure += _exposure(board, q, unseen, them, occ)
             queens &= queens - 1
+        inv_attack = 0.0
+        if INVISIBLE_ATTACK_SCALE:
+            # our pieces attacking THEIR non-pawn pieces from squares outside THEIR vision
+            targets = board.occupied_co[not color] & ~board.pawns & ~board.kings
+            while targets:
+                t = (targets & -targets).bit_length() - 1
+                if board.attackers_mask(color, t) & ~enemy_mask:
+                    inv_attack += INVISIBLE_ATTACK * PIECE_VALUES[board.piece_type_at(t)]
+                targets &= targets - 1
         p_exposure = 0.0
         if PIECE_EXPOSURE_SCALE:
             has_pawns = bool(board.pawns & them)
@@ -263,7 +280,8 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
                     bb &= bb - 1
         total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen
                          - KQ_EXPOSURE_SCALE * (EXPOSURE_CP * exposure + QUEEN_EXPOSURE_CP * q_exposure)
-                         - PIECE_EXPOSURE_SCALE * p_exposure)
+                         - PIECE_EXPOSURE_SCALE * p_exposure
+                         + INVISIBLE_ATTACK_SCALE * inv_attack)
     return total
 
 

@@ -102,6 +102,7 @@ class PlannerConfig:
     # 1.0 = fitted magnitudes (4/4/3 cp per square); 0 = off (v12 behaviour).
     # Dec 4 knobs. Defaults = v12 behaviour; the bisect vs v8 sets the finals.
     kq_exposure: float = 1.0      # king/queen exposure terms (0 = v8)
+    invisible_attack: float = 0.0 # bonus for attacking their pieces from squares they cannot see (corpus: 27% taken next move, 65% free); A/B pending
     delta_prune: float = 1.0      # C++ qsearch delta pruning (0 = v8)
     opening_cap: float = 3.0      # per-move cap for our first 5 moves (0 = off = v8)
     shortlist_threat: float = 1.0 # threat-aware shortlist union (0 = v8)
