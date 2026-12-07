@@ -7,6 +7,9 @@ move) -> `Search` (kernel / Stockfish depth) -> `Opponent model` (whose reply we
 assume) -> `Choice` (aggregation, risk veto, penalties) -> `Time` (budget per
 move) -> `Packaging` (ZIP, arena build). `Tooling` = diagnostics only.
 
+Per-version release notes (what each uploaded build changed, why, and how it did
+in the arena): `version_updates/` (README.md maps arena labels to internal ones).
+
 Evidence codes: ARENA = arena games; AB = local self-play A/B (16 games, SE 0.125:
 cannot resolve <10% effects); CORPUS = fitted/measured on the 31k arena replays;
 POS = reproduced on specific arena positions via bot/replay_debug.py; TEST = unit
