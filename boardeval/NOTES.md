@@ -812,3 +812,7 @@ and the ON run was faster (267 s vs 308 s: likely parents expanded first). This 
 the largest measured belief improvement of the project. v15 = v14 + merge
 (worktree scratchpad/v15 commit 5abfc50); ZIP SHA 5591e466baf5155dfb79dcc889735b60200ac0a125e42fe59c6416cf3a58a026.
 A/Bs running: tprior (on vs off, self-play), tprior_vs_v8.
+Invisible-attack term REJECTED: self-play on vs off 3-6 (9 of 12), v14+term vs v8
+7-5 against v14's 10-1 without it. The corpus edge of unseen attacks is real but
+the bot already captures what the search sees; rewarding the standing option
+pushes pieces forward into exposure. Default stays 0 (configs.invisible_attack).
