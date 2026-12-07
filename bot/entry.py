@@ -42,6 +42,10 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 # 7.5 (v11): at 6.0 the v10 arena games ended with 70-140 s unused (4.9 s/move
 # average); remaining/16 still takes over below ~110 s so long games don't starve.
 MOVE_CAP = 7.5
+# Belief prior for the tracker's cap (CppTracker.set_prior) is computed only
+# when S is already this large: ~20 ms per forward pass, and small sets can't
+# reach the 100k cap in one expansion often enough to matter.
+PRIOR_MIN_S = 5000
 
 
 def add_plausibility(log_weights, worlds, side, cfg):
@@ -215,14 +219,21 @@ def main():
         if len(line) == 64 and set(line) <= OBSERVATION_CHARACTERS:
             last_observation = line
             started = time.monotonic()
-            tracker.update(line)
+            # Belief state first, so a large S can be capped by likelihood
+            # instead of uniformly (the uniform cap dropped the true board in
+            # 28/92 v4+ games; with the prior, 16/92 — truth-in-S 92->97%).
             if weighter is not None:
                 try:
                     weighter.observe(line)
+                    if (cfg.tracker_prior > 0 and tracker.size() >= PRIOR_MIN_S
+                            and hasattr(weighter, 'log_marginals')
+                            and hasattr(tracker, 'set_prior')):
+                        tracker.set_prior(weighter.log_marginals())
                 except Exception as error:
                     print(f'[bot] belief state failed ({error}); weighting OFF',
                           file=sys.stderr, flush=True)
                     weighter = None
+            tracker.update(line)
             tracker_seconds += time.monotonic() - started
             continue
         try:

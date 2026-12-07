@@ -140,6 +140,12 @@ class CapmarkWeighter:
     def record_move(self, uci: str) -> None:
         self.tracker.own_move(uci)
 
+    def log_marginals(self) -> np.ndarray:
+        """(64, 7) log-probs for the current view — the tracker's capping
+        prior (CppTracker.set_prior). Call after observe(); one forward pass."""
+        probs = self.belief.marginals(self.tracker.features())
+        return np.log(np.maximum(probs, 1e-12))
+
     def score_boards(self, boards) -> np.ndarray:
         view = self.tracker.features()
         probs = self.belief.marginals(view)  # [64, 7], original squares

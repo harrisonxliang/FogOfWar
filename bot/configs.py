@@ -82,6 +82,10 @@ class PlannerConfig:
     # Belief-guided truncation above the score cap (bot/beliefs.py): keep the
     # most believed worlds instead of a uniform random 1536. 0 = old behaviour.
     belief_topk: float = 1.0
+    # Likelihood-ordered tracker cap (Harrison, tracker-weighted-cap): feed the
+    # capmark marginals to the C++ cap when |S| >= 5000 so truncation keeps the
+    # most believed worlds (truth-in-S 92% -> 97% on v4+ games). 0 = uniform cap.
+    tracker_prior: float = 1.0
     belief_topk_random: float = 128
     belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *
