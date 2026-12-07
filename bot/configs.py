@@ -107,8 +107,8 @@ class PlannerConfig:
     shortlist_threat: float = 1.0 # threat-aware shortlist union (0 = v8)
     sec_pen: float = 0.0          # security penalty (bot/security.py): E[net loss] of the moved piece over tracker worlds; 0 = off (= v14)
     sec_worlds: float = 200.0     # worlds sampled (uniform over the tracker set) for the exposure count
-    sec_min_ply: float = 40.0     # active from this ply
-    sec_quiet_only: float = 1.0   # skip visible captures (capture_risk prices those)
+    sec_min_ply: float = 0.0      # active from this ply (replays: helps at plies 16-39 and 40+, harmless at 2-15)
+    sec_quiet_only: float = 0.0   # 1 = skip visible captures (capture_risk prices those); all moves tested better
     capture_risk: float = 0.6     # bot/capture_risk.py fog-SEE penalty (A/B 7-3-2 on T=3, 5-3 on T=1; T1+crisk vs v12 6-4)
     opening_book: float = 1.0     # 1.d4 / 1...c6 (corpus; arena-only validation, v13)
     sf_max_worlds: float = 0      # Stockfish only when |S| <= this (0 = always)
