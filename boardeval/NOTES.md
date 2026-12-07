@@ -869,3 +869,13 @@ keep_top on the SAME 70 v11-build games (truthloss_v15.py, ONLY_ON): 0.7 W 0.6% 
 The 18 lost v14 games favour 0.5 (one game), the 70-game set favours 0.7 (black); pooled
 over ~3600 moves 0.7 is best (3.1% absent vs 3.9%) -> tracker_keep_top stays 0.7; knob kept.
 v15 ZIP rebuilt: SHA 7b390b2dcaca5448e2ab6b9fb537549da623691b9177e5247d3e90e4e77a5ae9.
+Stockfish residual fit (residualfit.py, 46k positions of 1500+ vs 1500+ games, SF depth 3 on the
+true board): our fog-term bundle carries weight 1.0x relative to SF cp (correctly scaled overall;
+by phase -0.6 / +0.1 / +1.0 for plies 20-40 / 40-70 / 70+). Vision difference (squares we see minus
+squares they see) keeps ~0.075 pawn per square on top of SF (0.037 near equality, 0.054 / 0.062 /
+0.126 by phase); at |SF| <= 50 cp, P(white wins) 41% (vis <= -6) -> 51.5% (vis >= +6). Pawn count
+difference beyond SF: +0.55 pawn per pawn overall, -0.06 / +0.17 / +0.50 by phase (late pawns are
+worth ~1.5 pawns under fog: hidden promotion threats). Candidate terms: VISION_CP ~5/square,
+PAWN_FOG_CP ~40 x endgame phase; not yet built (user hold, Dec 7 evening).
+Opponent-view Stockfish reply model (opp_view_beta 0.3) A/B vs default: 1-11 -> REJECTED. It
+doubles engine calls; the candidate hit rounds=0 on 7-8 moves per game (ref 1-2) at 60+1.
