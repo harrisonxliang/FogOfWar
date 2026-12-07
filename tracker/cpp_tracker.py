@@ -70,6 +70,9 @@ def load():
     lib.ft_stats.argtypes = [vp, ctypes.POINTER(ctypes.c_longlong)]
     if hasattr(lib, 'ft_set_prior'):  # older builds lack it: capping stays uniform
         lib.ft_set_prior.argtypes = [vp, ctypes.POINTER(ctypes.c_double), dbl]
+    if hasattr(lib, 'ft_set_park'):
+        lib.ft_set_park.argtypes = [vp, ll]
+        lib.ft_park_stats.argtypes = [vp, ctypes.POINTER(ctypes.c_longlong)]
     _LIB = lib
     return lib
 
@@ -154,7 +157,8 @@ class LazyWorlds(Sequence):
 
 class CppTracker:
     def __init__(self, side: bool, cap: int = 5_000, seed: int = 0,
-                 time_budget: float | None = None, rebuild_beam: int = 20_000):
+                 time_budget: float | None = None, rebuild_beam: int = 20_000,
+                 park: int = 0):
         self.lib = load()
         if self.lib is None:
             raise RuntimeError(f'{LIB_NAME} not built (python tracker/cpp/build.py)')
@@ -164,6 +168,11 @@ class CppTracker:
         self.rebuild_beam = rebuild_beam
         self.handle = self.lib.ft_new(1 if side else 0, seed)
         self.lib.ft_set_cap(self.handle, cap or 0)
+        # Parked worlds: the cap's discards survive in a side tier and rejoin S
+        # when they catch up and S has room (0 = off; needs a library with ft_set_park).
+        self.park = int(park) if hasattr(self.lib, 'ft_set_park') else 0
+        if self.park:
+            self.lib.ft_set_park(self.handle, self.park)
         self.obs = ObservationTracker(side)
         self.current = None
         self.history_obs = []
@@ -199,6 +208,15 @@ class CppTracker:
         self.stats['updates'] += 1
         self.stats['sizes'].append(self.size())
         self.stats['times'].append(time.perf_counter() - started)
+
+    def park_stats(self):
+        """(groups parked, groups merged, groups dropped, worlds recovered,
+        groups waiting, size of the oldest waiting group); zeros if unsupported."""
+        if not self.park:
+            return (0, 0, 0, 0, 0, 0)
+        raw = (ctypes.c_longlong * 6)()
+        self.lib.ft_park_stats(self.handle, raw)
+        return tuple(int(x) for x in raw)
 
     def set_prior(self, log_probs, keep_top: float = 0.7) -> bool:
         """Belief prior for the NEXT update() only: (64, 7) log-probs per

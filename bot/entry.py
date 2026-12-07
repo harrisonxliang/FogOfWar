@@ -67,9 +67,20 @@ def set_kernel_toggles(cfg) -> None:
         import boardeval.evaluator as evaluator
         evaluator.KQ_EXPOSURE_SCALE = float(cfg.kq_exposure)
         evaluator.INVISIBLE_ATTACK_SCALE = float(cfg.invisible_attack)
+        evaluator.QUEEN_EXPOSURE_SCALE = float(getattr(cfg, 'queen_exposure', 1.0))
+        evaluator.SEEN_KEY_SCALE = float(getattr(cfg, 'seen_key', 1.0))
+        evaluator.VISION_SCALE = float(getattr(cfg, 'vision_term', 0.0))
+        evaluator.PAWN_FOG_SCALE = float(getattr(cfg, 'pawn_fog', 0.0))
         from bot.cpp_search import _get
         lib = _get()
         if lib is not None:
+            for name, value in (('ft_set_queen_exposure', evaluator.QUEEN_EXPOSURE_SCALE),
+                                ('ft_set_seen_key', evaluator.SEEN_KEY_SCALE),
+                                ('ft_set_vision', evaluator.VISION_SCALE),
+                                ('ft_set_pawn_fog', evaluator.PAWN_FOG_SCALE)):
+                if hasattr(lib, name):
+                    getattr(lib, name).argtypes = [__import__('ctypes').c_double]
+                    getattr(lib, name)(float(value))
             if hasattr(lib, 'ft_set_kq_exposure'):
                 lib.ft_set_kq_exposure(float(cfg.kq_exposure))
             if hasattr(lib, 'ft_set_invisible_attack'):
@@ -122,14 +133,15 @@ def tracker_budget(remaining: float) -> float:
     return max(0.2, min(1.5, remaining / 60.0))
 
 
-def make_tracker(kind, side, cap, seed, time_budget):
+def make_tracker(kind, side, cap, seed, time_budget, park=0):
     """'exact' prefers the compiled core and falls back to pure Python if the
     library isn't built (e.g. the arena build step failed)."""
     if kind in ('exact', 'cpp'):
         from tracker.cpp_tracker import CppTracker, load
         if load() is not None:
             print('[bot] tracker: compiled', file=sys.stderr, flush=True)
-            return CppTracker(side, cap=cap or 100_000, seed=seed, time_budget=time_budget)
+            return CppTracker(side, cap=cap or 100_000, seed=seed, time_budget=time_budget,
+                              park=int(park or 0))
         if kind == 'cpp':
             raise RuntimeError('compiled tracker requested but not built')
     if kind in ('exact', 'py'):
@@ -183,7 +195,8 @@ def main():
         overrides.setdefault('sf_path', args.stockfish)
     cfg = for_method(args.method, **overrides)
     base = float(header[1])
-    tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
+    tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base),
+                           park=int(getattr(cfg, 'tracker_park', 0) or 0))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
     if weighter is not None:
         weighter.topk = cfg.belief_topk > 0

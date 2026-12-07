@@ -178,6 +178,19 @@ PIECE_EXPOSURE_DEFENDED = 0.35
 INVISIBLE_ATTACK = 0.08
 INVISIBLE_ATTACK_SCALE = 0.0   # runtime toggle (configs.invisible_attack); 0 = off until A/B
 KQ_EXPOSURE_SCALE = 1.0      # runtime toggle for the king/queen exposure terms (configs.kq_exposure)
+# Dec 7 residual fit: game result ~ Stockfish eval of the TRUE board + fog features on 46k
+# corpus positions (1500+ vs 1500+). cp per unit ON TOP of the engine: key piece inside enemy
+# vision -33 (we charge 8), king exposure -12 (validated), vision difference +8 per square
+# (z=12; +4/+5/+11 by phase), pawn -19 + 92 x endgame phase beyond engine value, queen exposure
+# +13 (sign conflict with the mechanism-level fit: not flipped, made tunable).
+QUEEN_EXPOSURE_SCALE = 1.0   # configs.queen_exposure (queen part only; kq_exposure scales both)
+SEEN_KEY_SCALE = 1.0         # configs.seen_key
+VISION_CP = 7.0              # per square of our vision minus theirs
+VISION_SCALE = 0.0           # configs.vision_term
+PAWN_FOG_CP = 60.0           # per pawn x endgame phase (1 - non-pawn material / start)
+PAWN_FOG_SCALE = 0.0         # configs.pawn_fog
+START_NPM = 2 * (2 * PIECE_VALUES[chess.KNIGHT] + 2 * PIECE_VALUES[chess.BISHOP]
+                 + 2 * PIECE_VALUES[chess.ROOK] + PIECE_VALUES[chess.QUEEN])
 PIECE_EXPOSURE_SCALE = 1.0   # runtime toggle (configs.piece_exposure); mirrored by ft_set_piece_exposure
 _PAWN_SRC = ~(chess.BB_RANK_1 | chess.BB_RANK_8) & chess.BB_ALL   # pawns never stand on ranks 1/8
 KEY_PIECES = {chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN, chess.KING}
@@ -235,6 +248,11 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
     from tracker.fastvision import board_vision
     vis = {color: board_vision(board, color) for color in (True, False)}
     total = 0.0
+    fog_phase = 0.0
+    if PAWN_FOG_SCALE:
+        npm = sum(PIECE_VALUES[t] * len(board.pieces(t, c)) for c in (True, False)
+                  for t in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN))
+        fog_phase = min(1.0, max(0.0, 1.0 - npm / START_NPM))
     for color, sign in ((side, 1.0), (not side, -1.0)):
         own_mask = vis[color]
         enemy_mask = vis[not color]
@@ -278,10 +296,14 @@ def fog_terms(board: chess.Board, side: chess.Color) -> float:
                         p_exposure += cp * ex * (PIECE_EXPOSURE_DEFENDED
                                                  if board.is_attacked_by(color, sq) else 1.0)
                     bb &= bb - 1
-        total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_PIECE_CP * seen
-                         - KQ_EXPOSURE_SCALE * (EXPOSURE_CP * exposure + QUEEN_EXPOSURE_CP * q_exposure)
+        total += sign * (-HIDDEN_ATTACKER_CP * hidden - SEEN_KEY_SCALE * SEEN_KEY_PIECE_CP * seen
+                         - KQ_EXPOSURE_SCALE * (EXPOSURE_CP * exposure
+                                                + QUEEN_EXPOSURE_SCALE * QUEEN_EXPOSURE_CP * q_exposure)
                          - PIECE_EXPOSURE_SCALE * p_exposure
-                         + INVISIBLE_ATTACK_SCALE * inv_attack)
+                         + INVISIBLE_ATTACK_SCALE * inv_attack
+                         + VISION_SCALE * VISION_CP * own_mask.bit_count()
+                         + PAWN_FOG_SCALE * PAWN_FOG_CP * fog_phase
+                           * (board.pawns & board.occupied_co[color]).bit_count())
     return total
 
 
