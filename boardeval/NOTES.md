@@ -880,3 +880,38 @@ PAWN_FOG_CP ~40 x endgame phase; not yet built (user hold, Dec 7 evening).
 Opponent-view Stockfish reply model (opp_view_beta 0.3) A/B vs default: 1-11 -> REJECTED. It
 doubles engine calls; the candidate hit rounds=0 on 7-8 moves per game (ref 1-2) at 60+1.
 Piece exposure retest on the v15 base (both sides main, 60+1): 6-6 (was 6-9 on v12). Neutral -> stays off.
+
+## Dec 7 evening — joint residual fit, parked worlds, v16 worktree (scratchpad/v16)
+JOINT RESIDUAL FIT (residualfit_joint.py; 46k positions from 6000 decisive 1500+ vs 1500+ games,
+plies >= 20 every 10, Stockfish 19 depth 3 on the TRUE board, castling/ep cleared, invalid
+positions skipped; logistic regression result ~ sf_cp + white-minus-black feature diffs; cp per
+unit = coef/coef_sf x 100; standard errors from the Hessian, within-game correlation ignored):
+    key piece inside enemy vision   -33 cp (z -7)    we charge 8     -> knob seen_key (A/B x4)
+    king exposure / unseen square   -12..-14 (z -8)  we charge 12    -> validated
+    hidden attacker on own king     -78 (z -2)       we charge 40    -> rare; leave
+    queen exposure / unseen square  +13 (z +5)       we charge -6    -> SIGN CONFLICT with the
+        mechanism-level fit (hidden queen loss 0.44% -> 1.5-2% by exposure). Active queens belong
+        to winning sides; the game-level regression cannot separate that. Not flipped; knob
+        queen_exposure for the x2 A/B the user asked for.
+    vision diff / square            +8 (z +12)       new             -> VISION_CP 7 (knob vision_term)
+        by phase +4 / +5 / +11 (plies 20-40 / 40-70 / 70+); at |SF| <= 50 cp P(win) 41% -> 51.5%
+        across vision -6 .. +6.
+    pawn beyond engine value        -19 + 92 x phase (phase = 1 - non-pawn material / start)
+        by phase -8 / +15 / +54 cp  -> PAWN_FOG_CP 60 x phase (knob pawn_fog)
+    pawns in the enemy half         -8 (z -1.7)      -> no
+Caveats: observational (stronger players have more vision AND win), depth 3 is shallow (vision may
+proxy for tactics a deeper search would see), positions within a game are correlated. The A/Bs
+decide; the fit sets the magnitudes. Python + C++ mirrored, parity 800/800 with every knob on.
+PARKED WORLDS (item 1, tracker/cpp/fowtrack.cpp Tracker::park_tail / advance_parked): the tail of
+every cap cut is kept in a side group at its history position (<= 2 groups of <= 100k, half the
+prior-ordered head of the tail + half uniform); each update spends up to 80% of the tracker budget's
+leftover advancing the oldest group through the events it has not seen (our move, filter, expand
+with a plain cut), and a caught-up group merges into S (dedup) when S has room (|S| + group <= cap
+or |S| < cap/2); groups lagging > 16 events are dropped. ft_set_park / ft_park_stats; configs.tracker_park.
+    18 lost v14 games, 813 moves, truth ABSENT:  prior off 17.6%  |  prior 0.7 3.7%  |  prior 0.7 + park 1.5%
+    truth at the losing decision 10/18 -> 14/18 -> 14/18; 6m6fzhkz 8 -> 20 -> 1 absent moves.
+    Remaining failures sit at |S| = 100k saturation with the group waiting (live set full).
+    Cost (4 heavy games, 362 updates, machine loaded): mean update 132 -> 241 ms, p90 116 -> 1347 ms,
+    total 48 -> 87 s per 4 games; that is planner time. A/B at 180+2 queued (park180).
+A/Bs running from the v16 tree (cand knob on vs same tree off, 12 games each): vision, pawnfog,
+seen4; queued: qexp2 (queen_exposure 2), park180 (tracker_park 100k at 180+2).
