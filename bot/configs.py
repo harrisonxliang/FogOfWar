@@ -86,6 +86,10 @@ class PlannerConfig:
     # capmark marginals to the C++ cap when |S| >= 5000 so truncation keeps the
     # most believed worlds (truth-in-S 92% -> 97% on v4+ games). 0 = uniform cap.
     tracker_prior: float = 1.0
+    # Share of the cap filled by the most likely worlds under that prior; the rest is a uniform
+    # sample for diversity. 0.7 was Harrison's default; on our 18 lost v14 arena games the true world
+    # was absent on 17.6% of moves (prior off), 3.7% (0.7), 1.4% (0.5), 4.3% (0.3) -> 0.5.
+    tracker_keep_top: float = 0.5
     belief_topk_random: float = 128
     belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *

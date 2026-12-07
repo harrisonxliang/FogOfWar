@@ -824,3 +824,43 @@ Arena-replay truth retention strongly positive, self-play mildly negative ->
 running tprior2 (24 games, 60+1) and tprior180 (12 games, 180+2) before deciding.
 Hypothesis if negative: top-k scoring + prior-ordered cap double-concentrate on
 the model's beliefs (keep_top 0.7 leaves only 30% diversity); try keep_top 0.5.
+
+## Dec 7 afternoon — v14 arena autopsies (50 games, 32-18): WHERE the material goes now
+Scripts: scratchpad v14kill.py (king-loss decision), snipeautopsy.py (every hidden capture of
+our pieces), killtrace.py (truth-in-S trace per lost game, prior off/on), leaktable.py,
+ourprofile14.py. Replays: local_games/arena (all 956 of our games now downloaded).
+Profile: v14 makes the first material swing in only 40% of games (v10 63%, v11 49%) but
+converts 65% (44-47%) and recovers 62% (28-38%); castles 78%; final clock 71 s unused
+(opponents 100-110 s: time is not the gap). Black 15-10 (60%) vs 34% for v11.
+Leak table (net pawns/game, our side): H_snipe 4.30 (v11 4.70; band 3.24; 1900+ 1.72),
+H_recap 0.88, V_hang 0.94, total 6.12; taken from opponents 4.42 (v11 2.53); balance
+-1.70 (v11 -4.00). Hidden snipes of non-pawn pieces remain THE leak; vs 1600+ opponents 7
+of 14 losses include a hidden capture of our QUEEN.
+Snipe autopsy, 63 real losses (net >= 3, promotions excluded) at OUR decision just before:
+                      n   truth NOT in S   <2% mass on sniper   2-20%   >=20%   median mass   we moved INTO it
+  all                 63      22%                 8               17      24       17.9%          76%
+  in LOST games       33      39%                 6                8       6        6.8%          79%
+  in WON games        30       3%                 2                9      18       47.7%          73%
+  queens (net>=5)     18      11%                 0                7       9       33.8%         100%
+In lost games the dominant cause is the TRACKER (true world absent from S: 39%), then the
+belief (<2% mass: 18%); knowingly accepted big risks are 18%. In won games the >=20%-mass
+losses are the snipe hunt working (sacrifices that paid). King-loss decisions (18): truth
+absent 8/18 (4 of them with |S| = 1-3, i.e. a wrong, fully collapsed set), <2% mass 3,
+>=2% mass 7 (mostly no safe move left; median material at the decision -12).
+Truth-in-S trace over the 18 lost games (813 of our moves), tracker prior OFF vs ON:
+  OFF 17.6% of moves absent, truth at the final decision 10/18; every loss happened at a
+  100k-cap event. ON keep_top 0.7: 3.7%, 14/18; 0.85: 3.1%, 15/18; 0.5: 1.4%, 16/18;
+  0.3: 4.3%, 14/18. 6m6fzhkz got WORSE at 0.7/0.85 (8 -> 20 absent moves: the model
+  ranked the truth low and the 70% head dropped it) and is fixed at 0.5 (1).
+  -> configs.tracker_keep_top = 0.5 (new knob, passed to tracker.set_prior).
+Self-play, all valid games: prior on vs off 4-8, 11-12 (24-game), 180+2 4-4-1 (10 of 12)
+= 19-24-1, a wash (the prior fires on 15% of self-play moves; both bots are us). The arena
+replays are the evidence: v15 ships on them and is judged by arena performance rating.
+Corpus, fog piece values (piecevalues.py, 255k positions, result ~ material by type): in
+pawns N 3.3 / B 3.6 / R 5.3 / Q 8.6 overall; 1600+ vs 1600+: N 2.7 / B 3.0 / R 4.6 / Q 8.0;
+after ply 60: N 2.8 / B 2.9 / R 4.4 / Q 7.2. Pawns are worth MORE under fog, especially late
+(hidden promotion threats). Direct: +N 88%, +B 87%, +R 94.5%, +Q 98.3%, +P 66.7%; N vs B 47%.
+Vision: at equal material, seeing more squares than the opponent is 60% (+5..+11) vs 48%
+(-4..0) vs 33% (<= -10); in the regression one square of vision ~ 0.1-0.14 pawn.
+Residual fit (result ~ Stockfish eval of the true board + fog features) running
+(residualfit.py); it decides whether vision deserves a term on top of the engine.

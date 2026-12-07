@@ -229,7 +229,7 @@ def main():
                             and hasattr(weighter, 'log_marginals')
                             and hasattr(tracker, 'set_prior')):
                         try:   # the cap prior is optional: never let it cost the belief
-                            tracker.set_prior(weighter.log_marginals())
+                            tracker.set_prior(weighter.log_marginals(), keep_top=float(cfg.tracker_keep_top))
                         except Exception as error:
                             print(f'[bot] cap prior skipped ({error})', file=sys.stderr, flush=True)
                 except Exception as error:
