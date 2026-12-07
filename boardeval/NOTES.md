@@ -816,3 +816,11 @@ Invisible-attack term REJECTED: self-play on vs off 5-7 (final), v14+term vs v8
 7-5 against v14's 10-1 without it. The corpus edge of unseen attacks is real but
 the bot already captures what the search sees; rewarding the standing option
 pushes pieces forward into exposure. Default stays 0 (configs.invisible_attack).
+CORRECTION (Dec 7 13:00): the 'worlds=' stderr field is the SCORED subset (<=1536);
+S_after is the tracker size. Recounted: the cap prior triggered (S_after >= 5000)
+on 15.3% of moves in the tprior self-play match, so that match IS informative:
+prior on vs off 4-8 (12 games; p~0.19 under 50/50). v15 vs v8 9-3 (v14 10-1).
+Arena-replay truth retention strongly positive, self-play mildly negative ->
+running tprior2 (24 games, 60+1) and tprior180 (12 games, 180+2) before deciding.
+Hypothesis if negative: top-k scoring + prior-ordered cap double-concentrate on
+the model's beliefs (keep_top 0.7 leaves only 30% diversity); try keep_top 0.5.
