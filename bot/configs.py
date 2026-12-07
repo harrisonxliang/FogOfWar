@@ -100,6 +100,9 @@ class PlannerConfig:
     pawn_fog: float = 0.0         # +60 cp per pawn x endgame phase
     seen_key: float = 1.0         # scale on the 8 cp "key piece inside enemy vision"; fit says ~4
     queen_exposure: float = 1.0   # scale on the queen exposure part alone (6 cp/square)
+    # Cap on a sampled world's value in the aggregate mean (decide.aggregate win_cap). 0 = off.
+    # Bounds the snipe hunt: with 1500, a 7% king-capture world adds ~105 cp instead of ~7000.
+    win_cap: float = 0.0
     belief_topk_random: float = 128
     belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *

@@ -295,7 +295,7 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
         return legal_moves[0].uci()
     move, _ = choose([mv.uci() for mv in legal_moves], values,
                      lam=cfg.lam, veto_threshold=cfg.risk_cap,
-                     wp_scale=cfg.wp_scale)
+                     wp_scale=cfg.wp_scale, win_cap=getattr(cfg, 'win_cap', 0.0))
     return move
 
 
@@ -527,7 +527,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
 
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
-                                   veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff)
+                                   veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff,
+                                   win_cap=getattr(cfg, 'win_cap', 0.0))
         if choice_diag['all_vetoed'] and len(candidates) < len(allowed):
             # Every candidate died on the sampled worlds while unexamined
             # risk-filtered moves exist: don't adopt this round; the next
@@ -564,7 +565,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             # otherwise the just-chosen incumbent can drop out of the set.
             from boardeval.decide import aggregate
             agg = aggregate(np.asarray(matrix), weights, cfg.lam,
-                            wp_scale=wp_scale_eff)
+                            wp_scale=wp_scale_eff, win_cap=getattr(cfg, 'win_cap', 0.0))
             return [moves[int(i)] for i in np.argsort(-agg)]
 
         def stage_worlds(deep_moves):
@@ -623,7 +624,8 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             deep_values = breadth_correct(deep_values, deep, stage_picked, stage_w)
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=stage_w, lam=cfg.lam,
-                                       veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff)
+                                       veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff,
+                                       win_cap=getattr(cfg, 'win_cap', 0.0))
             if choice_diag['all_vetoed'] and (incumbent_move is None
                                               or incumbent_move not in deep):
                 # Every deep candidate revealed a king loss and the current
