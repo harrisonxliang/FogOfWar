@@ -790,3 +790,17 @@ cheapest attacker is worth >= the victim the net is +0.12 per taken bait =
 +0.013 per position (negligible); when it is worth less, -2.99 per taken bait =
 -0.46 per position (that is just exposure). Bait term REJECTED. Tracker
 truth-loss measurement (truthloss.py) running.
+
+## Dec 7 — the tracker LOSES THE TRUTH (truthloss.py, 70 arena games of the v12 build)
+Membership test of the true board in the exact tracker's set at every one of our
+moves (vectorised over ft_dump): true world ABSENT on 10.2% of moves as white and
+18.3% as black (14% / 19% on moves with |S| >= 1536); 36% of white games and 54%
+of black games have at least one such move. On those moves every sampled world
+is fiction, so no amount of search or evaluation helps. Cause: the uniform cap
+(100k) and time-truncated expansions drop worlds blindly. Harrison's branch
+origin/tracker-weighted-cap (Dec 3, unmerged) implements the fix: ft_set_prior
+feeds the capmark marginals to the C++ cap (top keep_top=0.7 by likelihood +
+uniform rest; likeliest parents expanded first when time-truncated); his
+measurement on v4+ games: truth-in-S 92% -> 97%. Merging it into v15 and
+re-measuring with truthloss.py is the next step; expected to be the largest
+single gain available (it attacks the black deficit at its root).
