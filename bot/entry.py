@@ -228,7 +228,10 @@ def main():
                     if (cfg.tracker_prior > 0 and tracker.size() >= PRIOR_MIN_S
                             and hasattr(weighter, 'log_marginals')
                             and hasattr(tracker, 'set_prior')):
-                        tracker.set_prior(weighter.log_marginals())
+                        try:   # the cap prior is optional: never let it cost the belief
+                            tracker.set_prior(weighter.log_marginals())
+                        except Exception as error:
+                            print(f'[bot] cap prior skipped ({error})', file=sys.stderr, flush=True)
                 except Exception as error:
                     print(f'[bot] belief state failed ({error}); weighting OFF',
                           file=sys.stderr, flush=True)
