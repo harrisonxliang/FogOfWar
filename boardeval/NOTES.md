@@ -804,3 +804,11 @@ uniform rest; likeliest parents expanded first when time-truncated); his
 measurement on v4+ games: truth-in-S 92% -> 97%. Merging it into v15 and
 re-measuring with truthloss.py is the next step; expected to be the largest
 single gain available (it attacks the black deficit at its root).
+v15 measurement (truthloss_v15.py, same 70 arena games, prior OFF vs ON, Harrison's
+likelihood-ordered cap merged, keep_top 0.7, prior fed when |S| >= 5000):
+    white: true world absent 10.4% of moves -> 0.8%   (games with any absence 33% -> 6%)
+    black: 14.9% -> 6.5%                               (51% -> 30%)
+and the ON run was faster (267 s vs 308 s: likely parents expanded first). This is
+the largest measured belief improvement of the project. v15 = v14 + merge
+(worktree scratchpad/v15 commit 5abfc50); ZIP SHA 5591e466baf5155dfb79dcc889735b60200ac0a125e42fe59c6416cf3a58a026.
+A/Bs running: tprior (on vs off, self-play), tprior_vs_v8.
