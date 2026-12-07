@@ -879,3 +879,4 @@ worth ~1.5 pawns under fog: hidden promotion threats). Candidate terms: VISION_C
 PAWN_FOG_CP ~40 x endgame phase; not yet built (user hold, Dec 7 evening).
 Opponent-view Stockfish reply model (opp_view_beta 0.3) A/B vs default: 1-11 -> REJECTED. It
 doubles engine calls; the candidate hit rounds=0 on 7-8 moves per game (ref 1-2) at 60+1.
+Piece exposure retest on the v15 base (both sides main, 60+1): 6-6 (was 6-9 on v12). Neutral -> stays off.
