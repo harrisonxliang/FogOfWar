@@ -64,12 +64,81 @@ class PlannerConfig:
     sf_nodes: tuple = (4000, 16000, 32000, 64000)
     sf_depth_cap: int = 14
     sf_threads: int = 2             # the arena box has 2 cores; Python waits on the engine
+    # Target wall time per depth-3 engine call; node budgets scale to hit it on
+    # the arena box (7.9 ms/call measured there at 4000 nodes vs 3 ms locally).
+    sf_target_ms: float = 3.5
     # Hybrid (Dec 3, after the plain-SF A/B went 7-9 vs the kernel): Stockfish
     # knows chess, not fog. The kernel's leaf eval carries two FoW terms
     # (evaluator.fog_terms: unseen attackers on a king = the snipe weapon that
     # wins our games; key pieces inside enemy vision = how we get tracked).
     # Add them, scaled, to every cp value Stockfish returns. 0 = plain SF.
     sf_fog: float = 1.0
+    # Belief temperature (Dec 3 calibration on real arena replays, 582 positions
+    # with |S| <= 1536 so the TRUE board is among the scored worlds): the capmark
+    # weights at T=1 put LESS mass on the true world than uniform (-0.16 nats;
+    # top-3 worlds carry 60% of the mass on average = overconfident), T=2 +0.76,
+    # T=3 +0.82, T=5 +0.68. Applied as log_weights / belief_temp before sampling,
+    # aggregation and the risk veto.
+    # Belief-guided truncation above the score cap (bot/beliefs.py): keep the
+    # most believed worlds instead of a uniform random 1536. 0 = old behaviour.
+    belief_topk: float = 1.0
+    belief_topk_random: float = 128
+    belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
+    # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *
+    # (B_full - B_sample), B = kernel quiescence over the full scored world set.
+    # 0 disables. breadth_worlds caps the full-set pass (top weight), and the
+    # pass is skipped when its estimated cost exceeds breadth_budget_frac of the
+    # move budget (~45 us per world x move pair on the dev box).
+    breadth: float = 1.0
+    breadth_worlds: int = 512
+    breadth_budget_frac: float = 0.15
+    # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
+    # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
+    # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
+    endgame_terms: float = 0.0
+    # Piece exposure (Dec 4): penalty per unseen square from which a hidden
+    # enemy piece could capture a N/B/R (x0.35 if defended). Corpus: v10 lost
+    # 5.5 pts/game to hidden snipes of non-pawn pieces vs 1.7 for 1900+ bots.
+    # 1.0 = fitted magnitudes (4/4/3 cp per square); 0 = off (v12 behaviour).
+    # Dec 4 knobs. Defaults = v12 behaviour; the bisect vs v8 sets the finals.
+    kq_exposure: float = 1.0      # king/queen exposure terms (0 = v8)
+    delta_prune: float = 1.0      # C++ qsearch delta pruning (0 = v8)
+    opening_cap: float = 3.0      # per-move cap for our first 5 moves (0 = off = v8)
+    shortlist_threat: float = 1.0 # threat-aware shortlist union (0 = v8)
+    capture_risk: float = 0.6     # bot/capture_risk.py fog-SEE penalty (A/B 7-3-2 on T=3, 5-3 on T=1; T1+crisk vs v12 6-4)
+    opening_book: float = 1.0     # 1.d4 / 1...c6 (corpus; arena-only validation, v13)
+    sf_max_worlds: float = 0      # Stockfish only when |S| <= this (0 = always)
+    piece_exposure: float = 0.0   # A/B pexp 6-9 (15 valid games): pieces sat safer (exposure 2.01 vs 2.28) but the bot sniped half as much; OFF
+    # Win-probability aggregation (decide.aggregate): cp per logit unit at
+    # midgame. CORPUS fit (4677 decisive arena games, 167k samples): logit
+    # P(win) = 0.40 per pawn of lead overall; by phase 433 cp (plies 10-30),
+    # 281 (30-60), 190 (60+) per logit unit; +1 pawn = 65% win, +2 = 79%.
+    # planner.wp_scale_for(ply) applies the phase factors. 0 = plain cp mean.
+    # REJECTED as default (A/B wp_only 3-13): in cp space one sampled king-capture
+    # world (+100k) dominates the mean -> the bot hunts fog snipes, and one king-
+    # loss world (-100k) forbids a move -> extreme paranoia. Both distortions are
+    # what wins FoW (our wins ARE snipes; our belief under-counts hidden
+    # attackers). In P(win) space a snipe world is worth 1/K and a 6% belief
+    # risk is accepted. Kept as a config for a decisive-worlds-weighted variant.
+    wp_scale: float = 0.0
+    # Plausibility prior on world weights: + kernel eval from the OPPONENT's
+    # view / plaus_temp (strong opponents' hidden pieces sit where they are
+    # useful). 0 = off. Fitted on the corpus with the belief temperature.
+    # CORPUS fit (60 games, T1=3): T2 off +0.980 nats over uniform, 400 +1.024,
+    # 200 +1.061, 100 +1.114 (fog=True; fog=False +1.039) - the adversarial
+    # prior: worlds where their hidden pieces bear on us are more plausible.
+    plaus_temp: float = 100.0
+    plaus_fog: float = 1.0
+    # Opponent-view model (bot/opp_view_sf.py): V = (1-beta) clairvoyant + beta *
+    # value after THEIR Stockfish best move on the board they can see, played on
+    # the true world. 0 = off (method A). Arena-only validation.
+    opp_view_beta: float = 0.0
+    # Opening position-frequency prior (bot/opening_prior.py, plies <= 16):
+    # log(count + alpha) per world from the 31k-replay corpus. Held-out gain
+    # over capmark/3 alone +0.36 nats on the true world. 0 = off.
+    opening_prior: float = 1.0
+    opening_alpha: float = 1.0   # a=0.1 over-sharpened (A/B wp_prior 5-11); held-out gain equal at a=1
+    opp_view_nodes: int = 2000
     # Anytime widening schedule: (k, m) per round; m=None means every allowed
     # move (post risk filter). Wider tail is affordable since the fastvision
     # fog terms + per-turn eval memo (Nov 30).

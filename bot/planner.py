@@ -152,6 +152,9 @@ def score_pair(world, move, side, cfg, source, reply_eval, truth_eval, rng,
         # true x2. With the C++ kernel this is a real alpha-beta search; the
         # Python 1-ply min is the fail-open fallback.
         if searcher is not None:
+            if getattr(cfg, 'opp_view_beta', 0.0) > 0 and hasattr(searcher, 'best_move'):
+                from bot.opp_view_sf import sf_opp_view_value
+                return sf_opp_view_value(x2, side, cfg, searcher, cfg.search_depth)
             return searcher(x2, side, cfg.search_depth)
         return eval_after_best_reply(x2, truth_eval, side)
 
@@ -291,8 +294,21 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
             return min(legal_moves, key=lambda mv: penalties.get(mv, 0.0)).uci()
         return legal_moves[0].uci()
     move, _ = choose([mv.uci() for mv in legal_moves], values,
-                     lam=cfg.lam, veto_threshold=cfg.risk_cap)
+                     lam=cfg.lam, veto_threshold=cfg.risk_cap,
+                     wp_scale=cfg.wp_scale)
     return move
+
+
+def wp_scale_for(base, ply):
+    """Phase-aware cp-per-logit scale (CORPUS fit, configs.wp_scale): the
+    same material lead decides more of the game as it goes on."""
+    if not base or base <= 0:
+        return 0.0
+    if ply < 30:
+        return base * 1.55
+    if ply < 60:
+        return base
+    return base * 0.68
 
 
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
@@ -328,12 +344,17 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             searcher = get_searcher()
         except Exception:
             searcher = None  # fail-open: Python paths carry the move
-    if cfg.eval_mode == 'stockfish':
+    # |S|-gated Stockfish (Dec 4): the engine when few worlds remain (tactics
+    # decide), the fog-aware kernel otherwise. sf_max_worlds = 0 -> always.
+    use_sf = cfg.eval_mode == 'stockfish' and (
+        cfg.sf_max_worlds <= 0 or len(worlds) <= cfg.sf_max_worlds)
+    if use_sf:
         try:
             from bot.sf_search import get_sf_searcher
             sf = get_sf_searcher(cfg.sf_path, fallback=searcher,
                                  threads=cfg.sf_threads, nodes_table=cfg.sf_nodes,
-                                 depth_cap=cfg.sf_depth_cap, fog=cfg.sf_fog)
+                                 depth_cap=cfg.sf_depth_cap, fog=cfg.sf_fog,
+                                 target_ms=cfg.sf_target_ms)
             if sf is not None:
                 sf.new_turn()
                 searcher = sf
@@ -377,6 +398,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             'fallback': legal_moves[0].uci(), 'completed_rounds': 0,
             'rounds': [], 'cpp': searcher is not None,
             'risk': {'floor': floor, 'allowed': 1, 'legal': 1, **risk_info}}
+    wp_scale_eff = wp_scale_for(cfg.wp_scale, ply)
     penalties = {mv: float(m) * cfg.risk_penalty
                  for mv, m in zip(legal_moves, risk_mass)}
     if extra_penalties:
@@ -390,6 +412,34 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     fallback = pimc_fallback(worlds, allowed, side, cfg, evals['truth'], rng,
                              log_weights=log_weights, penalties=penalties,
                              deadline=deadline, now=now)
+
+    # Breadth control variate (bot/breadth.py, Dec 3): price the 1-ply material
+    # picture over the FULL scored world set once per move, then correct every
+    # round's K-world sample by (B_full - B_sample). Cap the pass by budget.
+    bp = None
+    if cfg.breadth > 0.0 and searcher is not None and len(worlds) > 1:
+        try:
+            from bot.breadth import BreadthPass, sec_per_pair
+            cap = int(cfg.breadth_budget_frac * budget_s
+                      / (sec_per_pair() * max(1, len(allowed))))
+            cap = min(cfg.breadth_worlds, cap)
+            if cap >= 32 and now() < deadline:
+                bp = BreadthPass(worlds, log_weights, allowed, side, max_worlds=cap)
+                if not bp.ok:
+                    bp = None
+        except Exception:
+            bp = None  # fail-open: the planner is unchanged
+
+    def breadth_correct(matrix, moves, boards, weights):
+        if bp is None:
+            return matrix
+        try:
+            corr = cfg.breadth * bp.correction(moves, boards, weights)
+        except Exception:
+            return matrix
+        # never touch king-loss/king-win entries (the veto reads them)
+        mask = np.abs(matrix) < 40000.0
+        return matrix + np.where(mask, corr[:, None], 0.0)
     incumbent = fallback
     last_round = None
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
@@ -415,6 +465,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             np.full(len(extra), 0.05)])
         return new_boards, new_weights, idx_set | set(extra)
 
+    diag['breadth'] = ({'worlds': bp.n_full, 'ms': round(bp.seconds * 1000)}
+                       if bp is not None else None)
+
     for k, m in cfg.widening:
         if now() >= deadline:
             break
@@ -431,6 +484,25 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 picked[0], side, allowed, evals['reply'], m,
                 penalties=penalties)
             slots = short_diag['slots']
+            if bp is not None and cfg.shortlist_threat > 0:
+                # Threat-aware shortlist (Dec 3, arena bhfup82p: with a visible
+                # pawn on d7 attacking our rook the bot grabbed a pawn and lost
+                # the rook to dxc8=R). The cheap shortlist ranks on ONE world; the
+                # breadth pass already holds the quiescence value of every move
+                # over the FULL scored set. Union the top-m by that value with the
+                # heuristic list so round 1 never omits the threat-handling moves.
+                try:
+                    def b_of(mv):
+                        v = bp.b_full[bp.index[mv.uci()]]
+                        return (v if np.isfinite(v) else -1e9) - penalties.get(mv, 0.0)
+                    top = sorted(allowed, key=lambda mv: -b_of(mv))[:m]
+                    merged = list(top)
+                    for mv in candidates:
+                        if mv not in merged:
+                            merged.append(mv)
+                    candidates = merged
+                except Exception:
+                    pass
         if not candidates:
             break
         picked, agg_weights, picked_idx = augment_with_killers(
@@ -451,10 +523,11 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                 break
         if aborted:
             break  # NOTES §5: a partial round is discarded, never adopted
+        values = breadth_correct(values, candidates, picked, agg_weights)
 
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
-                                   veto_threshold=cfg.risk_cap)
+                                   veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff)
         if choice_diag['all_vetoed'] and len(candidates) < len(allowed):
             # Every candidate died on the sampled worlds while unexamined
             # risk-filtered moves exist: don't adopt this round; the next
@@ -489,9 +562,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             # Audit #4: rank with the SAME aggregate choose() optimizes
             # ((1-lam)*weighted mean + lam*worst world), not the raw mean —
             # otherwise the just-chosen incumbent can drop out of the set.
-            matrix = np.asarray(matrix)
-            agg = (1.0 - cfg.lam) * (matrix @ weights) \
-                + cfg.lam * matrix.min(axis=1)
+            from boardeval.decide import aggregate
+            agg = aggregate(np.asarray(matrix), weights, cfg.lam,
+                            wp_scale=wp_scale_eff)
             return [moves[int(i)] for i in np.argsort(-agg)]
 
         def stage_worlds(deep_moves):
@@ -531,6 +604,10 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                 value = naive_mixed_value(
                                     x2, side, dc_replace(cfg, search_depth=depth),
                                     searcher, cpp_eval)
+                            elif (getattr(cfg, 'opp_view_beta', 0.0) > 0
+                                  and hasattr(searcher, 'best_move')):
+                                from bot.opp_view_sf import sf_opp_view_value
+                                value = sf_opp_view_value(x2, side, cfg, searcher, depth)
                             else:
                                 value = searcher(x2, side, depth)
                         else:
@@ -543,9 +620,10 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                     break
             if aborted:
                 break
+            deep_values = breadth_correct(deep_values, deep, stage_picked, stage_w)
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=stage_w, lam=cfg.lam,
-                                       veto_threshold=cfg.risk_cap)
+                                       veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff)
             if choice_diag['all_vetoed'] and (incumbent_move is None
                                               or incumbent_move not in deep):
                 # Every deep candidate revealed a king loss and the current

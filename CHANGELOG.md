@@ -1,0 +1,82 @@
+# Change log — what changed, which part of the bot it belongs to, and the evidence
+
+Schema (the pipeline, in order each move):
+`Tracker` (consistent world set) -> `Belief` (weights over worlds) -> `Sampling`
+(which worlds/moves a round examines) -> `Evaluator` (value of a world after a
+move) -> `Search` (kernel / Stockfish depth) -> `Opponent model` (whose reply we
+assume) -> `Choice` (aggregation, risk veto, penalties) -> `Time` (budget per
+move) -> `Packaging` (ZIP, arena build). `Tooling` = diagnostics only.
+
+Evidence codes: ARENA = arena games; AB = local self-play A/B (16 games, SE 0.125:
+cannot resolve <10% effects); CORPUS = fitted/measured on the 31k arena replays;
+POS = reproduced on specific arena positions via bot/replay_debug.py; TEST = unit
+or differential suites.
+
+| Date | Ver | Component | Change | Evidence | Commit |
+|---|---|---|---|---|---|
+| Dec 2 | v3-v5 | Choice | Risk as value penalty + threat overhang; reversal discourager | ARENA losses vclbq6fj/zhgf2qgt diagnosed | ea47949 c650170 |
+| Dec 2 | v5 | Search | C++ alpha-beta + quiescence kernel (4.3 Mnodes/s), exact vs Python | TEST 636x2 evals, d1/d2 minimax | 1b986c4 |
+| Dec 2 | v7 | Evaluator | Endgame terms (king activity/proximity, rook activity) | one ARENA endgame (y5denfa4) | 7f78924 |
+| Dec 3 | v8 | Belief | CapmarkWeighter (P1's capture-mark model) as live backend | held-out log-loss 0.61 -> 0.40 | d75f2ba |
+| Dec 3 | - | Search | MVV-LVA ordering (bit-identical values, -27% nodes); delta pruning (-37% nodes, 99.1% same root move) | TEST node counts | d16c761 4242f0c |
+| Dec 3 | - | Choice | CRITICAL fix: method-C `ply` wiring crashed the bot at ply 0 | AB (0-6 was the crash) | cb844e9 |
+| Dec 3 | v10 | Evaluator | Stockfish 19 as per-world value; plain SF lost 7-9 to the kernel; + fog terms (hybrid) 8-7-1, first piece 11/16 vs 5/16 | AB | 43c898a 2f97f13 |
+| Dec 3 | v10 | Belief | Temperature 3 on capmark log-weights: T=1 is WORSE than uniform on the true board (-0.16 nats), T=3 +0.82 (ours) / +1.01 (20 other teams) | CORPUS (calibration, 582 + 20-game sets) | 8ba2adf |
+| Dec 3 | v10 | Sampling | Breadth control variate: full-world-set quiescence (C++ ft_qsearch_batch) corrects the 16-world sample; Nxd5 (6jt1yjsi) and Qf6 (rlkq4lbn) gone under all seeds | POS; AB temp+breadth 10-6 | 8ba2adf |
+| Dec 3 | v10 | Evaluator | King exposure: -12 cp per unseen square an enemy piece could attack the king from | CORPUS 1406 games: P(sniped<=6 plies) 1.6% -> 30% by exposure | 87d9be4 |
+| Dec 3 | v10 | Evaluator | Endgame terms OFF by default (only unvalidated v8->v9 change; v9 0-8 vs v8 9-5) | ARENA | 87d9be4 |
+| Dec 3 | v10 | Time | MOVE_CAP 6 s (moves 7-13 burned 10-12 s, moves 25+ starved; Qf6 loss was a 3.4 s budget) | ARENA profile of 8 games | 3113886 |
+| Dec 3 | v10 | Choice | Draw steering: repetition becomes a bonus when our own value < -300 cp | AB (half point in g08) | 2f97f13 |
+| Dec 3 | v10 | Packaging | Stockfish Linux binary staged with exec bit; Linux dry run under WSL | TEST (WSL game) | 43c898a |
+| Dec 3 | v10 | Tooling | replay_debug --seed / --stockfish / --tracker-budget; A/B harness saving replays; corpus scripts | - | various |
+| Dec 3 | v11 | Evaluator | Queen exposure -6 cp/unseen attack square | CORPUS 1492 games: hidden queen loss 0.44% -> 1.5-2% | 556922e |
+| Dec 3 | v11 | Sampling | Threat-aware round-1 shortlist: union with top-m by breadth B_full (visible pawn on d7 / Bxc2 loss) | POS (bhfup82p) | 928a1f4 |
+| Dec 3 | v11 | Time | MOVE_CAP 7.5 s (v10 ended games with 70-140 s unused) | ARENA v10 profile | 556922e |
+| Dec 4 | v13 | Evaluator | Piece exposure: N/B 4 cp, R 3 cp per unseen square a hidden enemy piece could capture from (knight squares, open rays, pawn squares), x0.35 if defended; Python + C++ mirrored, toggle configs.piece_exposure | CORPUS fit 2712 games/752k piece-positions; v10 lost 5.49 pts/game to hidden snipes of N/B/R vs 1.72 (1900+) and 3.24 (own band); **AB pexp 6-9 -> REJECTED, default 0** (placement got safer but our own sniping halved) | 4a0dfdf |
+| Dec 4 | - | Analysis | Whole-corpus + v10 forensics: material decides (75% of losers down >=3 at the kill), 95% of kills by hidden attackers, conversion 47% vs 73% (1900+), the leak is hidden snipes of non-pawn pieces; top bots all open 1.d4 | CORPUS (NOTES Dec 4) | - |
+| Dec 4 | - | Evaluator | Head-to-head arena v8 (kernel) vs v12 (SF hybrid), 17 games at 60+1: v8 10-7; v12 loses after making the first swing in 7/10 losses; queen grabs recaptured by hidden pieces | AB (local_games/v8_vs_v12*) | - |
+| Dec 4 | v13? | Choice | Capture-risk penalty on capture moves: P(hidden recapture by destination exposure in our observation) x capturer value x 0.8, scale 0.6 (bot/capture_risk.py, v13 worktree) | CORPUS fit 3000 games/33k captures; **AB crisk 7-3-2 (0.667)** on T=3, 8-4 on the T=1 base (final), T1+crisk vs v12 8-4 | 81cb16f |
+| Dec 4 | v13? | Time | Time manager v4: horizon = max(12, 50 - moves played) instead of /16; ~5.2 s flat to move 45 at 180+2 (v12 arena games ended at 13-37 s after 100+ plies, 2 repetition draws) | ARENA v12 clocks; **AB tm4 at 180+2: 0-3-1 -> REJECTED** (final clocks equal; flat spend just moved depth out of the opening) | v13tree cf392ec only |
+| Dec 4 | v13 | Belief | belief_temp 3 -> 1: T=3 wins calibration (log-loss) but loses decisions; kernel bot T=3 4-8 vs v8, T=1 7-5; SF hybrid + T=1 6-0 (running) vs v8 | AB bisect vs v8 worktree; SF+T1 vs v8 9-3, vs v12 **15-8-1 over 24 (0.646)** | 81cb16f |
+| Dec 5 | v14 | Belief / Sampling | Belief-guided truncation above the score cap: score every world from kernel bitboards (ft_dump), keep top-1536 by capmark (+128 random); replaces the uniform random subset | CORPUS 437 positions: P(true world kept) 0.96/0.91/0.77 at |S| 1.5-4k/4-10k/10-20k vs 0.66/0.26/0.11 random; root cause of black 36% vs white 70% (black opening |S| ~10x); **AB v13+topk vs v8 10-1 valid (11-1 raw)**, vs v12 settings 7-4 valid (8-4 raw), topk vs random 7-4 valid (8-4 raw; feature fires on few moves at 60+1 self-play) | e7781aa |
+| Dec 4 | v13 | Choice | One-move opening book: 1.d4 as white, 1...c6 as black (configs.opening_book) | CORPUS: all ten 1900+ bots open 1.d4; 1...c6 72% vs e4 / 56% vs d4 for 1800+; our 1...Nf6 25% / 36% in arena v12 (black 5-11-2). ARENA-only validation | v13 |
+| Dec 4 | v13 | Tooling | Runtime toggles kq_exposure, delta_prune, opening_cap, shortlist_threat, sf_max_worlds for bisects; ab3.py two-tree harness; abstats.py per-side capture accounting | - | v13 |
+| Dec 4 | - | Evaluator | Stockfish gated to |S|<=16 vs kernel-only: 6-2-4 (engine earns its cost when the position is nearly known); full hybrid kept since SF+T=1 beats v8 | AB sfgate | v13c |
+| Dec 4 | - | Analysis | Anchor (all post-v8 knobs off) 5-7 vs v8: the toggles account for the v8->v12 difference | AB | v13d |
+
+## v14 release note (Dec 5 build, ZIP SHA-256 199991c7869ed3c6a77f98386bf109b36597a600669b47ad49ed4cd5dc6374be)
+
+Base: v12 (arena label v11: Stockfish-19 per-world hybrid, exact C++ tracker, capmark belief, threat-aware shortlist, breadth control variate, opening + plausibility priors, adaptive engine budget, 7.5 s move cap). Four changes:
+
+1. **Belief temperature 3 -> 1** (`configs.belief_temp`). T=3 maximises log P(true world) but the planner samples 16 worlds and averages; a flattened posterior spreads the sample over implausible worlds. Bisect vs the real v8 tree: kernel bot T=3 4-8, T=1 7-5; Stockfish hybrid + T=1 9-3 vs v8 and 15-8-1 vs the T=3 setting over 24 games.
+2. **Capture-risk penalty** (`bot/capture_risk.py`, `configs.capture_risk` 0.6): every capture move is charged P(hidden recapture | exposure of the destination in our own observation) x capturer value x 0.8, fitted on 33k corpus captures (queen x pawn at high exposure is a losing move on average). A/B 7-3-2 on the T=3 base, 8-4 on the T=1 base; poisoned-capture losses 1.75 -> 0.83 pts/game.
+3. **One-move book** (`configs.opening_book`): 1.d4 as white, 1...c6 as black. Every 1900+ bot opens 1.d4; 1...c6 scores 72% vs e4 / 56% vs d4 for 1800+ players; our 1...Nf6 went 25% / 36%. Arena-only validation.
+4. **Belief-guided world selection** (`bot/beliefs.py` score_fields, `tracker.dump_fields`, `configs.belief_topk`): above the 1536-world score cap, every world is scored from the kernel's bitboards in numpy and the most believed 1536 (+128 random) are kept instead of a uniform random subset. Root cause of black's 36% vs white's 70%: black carries one extra unknown opponent move, its opening world sets are ~10x larger, 35% of black moves were above the cap and the true world survived the random cut with probability 1536/|S|. Measured on 437 corpus positions: true world kept 96% / 91% / 77% at |S| 1.5-4k / 4-10k / 10-20k vs 66% / 26% / 11% before. Confirmation: v14 vs v8 10-1, vs the v12 settings 7-4 (W-L-D, 60+1 self-play).
+
+Also in the tree, OFF by default: piece exposure (A/B 6-9), time manager v4 (0-3-1), win-probability aggregation (3-13), opponent-view engine model, bisect toggles (kq_exposure, delta_prune, opening_cap, shortlist_threat, sf_max_worlds). All W-L-D figures are 12-game matches unless stated; treat single matches as +-14%.
+
+## Arena record by version
+v1 2-29 (uniform everything) · v4 11-5 · v5 1472 perf · v8 14-10 (perf 1602, CI 1422-1795, field 1514) · v9 2-12 · v10 69-2-95 (perf 1517, CI 1438-1590, field 1573; Elo 1360 -> 1472; on the 11 opponents both faced v8 58% vs v10 54%: no evidence v8 was stronger) · v11 (queen exposure, shortlist, 7.5 s) · v12 (opening prior, plausibility, adaptive engine budget; arena 16-18-2 after 36, Elo 1472 -> 1495, white 11-7 / black 5-11-2) · v13 (belief_temp 1, capture risk, book; ZIP SHA 926b961e, built 385e60c)
+
+## In progress (Dec 3 night) — see bottom entries as they land
+1. Choice: win-probability aggregation (sigmoid of cp, scale fitted on CORPUS material-lead -> result).
+2. Belief: plausibility prior = opponent-view kernel eval / T2 on top of capmark/T1 (fit on CORPUS).
+3. Belief: opening position-frequency prior from the corpus for plies <= 16.
+4. Opponent model: their best reply on the board THEY can see (Stockfish), beta-mixed with clairvoyant.
+5. Opponent model: fingerprint the opponent from early observations -> per-opponent opening prior.
+
+| Dec 3 | v12 | Choice | Win-probability aggregation: values -> sigma(cp/scale) before the (1-lam) mean + lam worst-case; certainty-equivalent cp returned so thresholds hold. Risk-averse when ahead (conversion), risk-seeking when behind | CORPUS fit 4677 decisive games: 0.40 logit/pawn; phase scales 433/281/190 cp (plies <30/<60/60+); TEST | (this commit) |
+| Dec 3 | v12 | Belief | Opening position-frequency prior (plies <= 16) from the 31k corpus, log(count+0.1) per world; data belief/opening_prior.npz (180k keys, 1.4 MiB) | CORPUS held-out 621 positions: capmark/3 +1.58 nats, prior alone +1.51, combined +1.94 | (this commit) |
+| Dec 3 | v12 | Belief | Plausibility-prior hook (opponent-view kernel eval / T2), OFF until the joint (T1, T2) fit lands | CORPUS fit running | (this commit) |
+| Dec 3 | v12 | Opponent model | Stockfish opponent-view value: their best move on the ghost board they can see, played on the true world, beta-mixed with clairvoyant (bot/opp_view_sf.py). OFF by default: only the arena can validate (self-play opponents are fog-blind too) | smoke clean at beta 0.5 | (this commit) |
+| Dec 3 | v12 | Belief | Plausibility prior ON: + opponent-view kernel eval (fog terms incl.) / 100 on the log-weights | CORPUS joint fit (60 games): capmark/3 +0.980 -> +1.114 nats with T2=100 fog=True; monotone, grid extended | (next commit) |
+| Dec 3 | - | Opponent model | Per-opponent opening prior ORACLE: identity known, +2.435 nats vs population prior +1.975 (193 held-out positions) -> fingerprinting worth building | CORPUS | - |
+| Dec 3 | - | Opponent model | Runtime fingerprinting REJECTED: identifying the opponent from world-set consistency with each player's games reaches 11-25% top-1 (57 players, plies 6-16); the posterior-weighted prior scores -2.679 vs population -2.566 (oracle -2.253). The identity signal is not in the opening positions. Not shipped | CORPUS (198 held-out positions) | - |
+| Dec 3 | v12 | Search | Adaptive Stockfish node budget: EMA nodes/s scales budgets so a depth-3 call stays ~3.5 ms wall on the arena box (measured 7.9 ms/call there vs 3 ms locally -> only round 1 completed -> Bxc2) | ARENA stderr bhfup82p | (next commit) |
+| Dec 3 | v12 | Sampling | Breadth pass: initial cost estimate 100 us/pair (arena measured 58-238), cap 15% of budget | ARENA stderr | (next commit) |
+| Dec 3 | - | Choice+Belief | A/B wp_prior (WP aggregate + opening prior a=0.1 vs v11 cfg): 5-11, candidate won the first piece in 2/16 games vs 14/16 -> systematic early material loss. Shuffling ruled out (reversals 2.4% vs 3.2%). Suspects: opening prior a=0.1 (unseen worlds 11x down-weighted; truth unseen 38% of the time) and/or the WP aggregate. Split A/Bs running: WP alone; prior alone at a=1 | AB (first 6 games under CPU contention) | - |
+| Dec 3 | v12 | Choice | diag['value'] (draw-steering input) decoupled from the WP aggregate: plain weighted cp mean of the chosen row | design (the certainty-equivalent runs lower under uncertainty) | (this commit) |
+| Dec 3 | v12 | Belief | Opening prior smoothing alpha 0.1 -> 1.0 (unseen worlds were 11x down-weighted vs seen-once; held-out gain equal) | CORPUS; AB wp_prior 5-11 | (this commit) |
+| Dec 4 | - | Choice | Win-probability aggregation REJECTED (A/B wp_only vs v11 cfg: 3-13, first piece 6 vs 10, sniped while ahead 2). Mechanism: in cp space one sampled king-capture world (+100k) dominates a move's mean (the bot hunts fog snipes = how we win) and one king-loss world forbids a move (paranoia that compensates the belief's under-count of hidden attackers); P(win) space erases both. wp_scale default 0, code kept for a decisive-worlds-weighted variant | AB | (this commit) |
+| Dec 4 | v12 | Belief | Opening prior (a=1) SHIPS: A/B prior_only vs v11 cfg 11-5, first piece 10/16 vs 6/16, 0 losses while ahead | AB | (this commit) |
+| Dec 4 | v12 | Packaging | v12 = v11 + opening prior + plausibility prior (T2=50) + adaptive engine budget + breadth cost fix; WP aggregate and opponent-view model present but off | AB + CORPUS + ARENA stderr | (this commit) |

@@ -79,7 +79,7 @@ def find_stockfish(explicit: str | None = None) -> str | None:
     return found
 
 
-def _limit_for(depth: int, nodes_table, depth_cap: int):
+def _limit_for(depth: int, nodes_table, depth_cap: int, factor: float = 1.0):
     if depth <= 3:
         n = nodes_table[0]
     elif depth <= 5:
@@ -88,6 +88,7 @@ def _limit_for(depth: int, nodes_table, depth_cap: int):
         n = nodes_table[2]
     else:
         n = nodes_table[3]
+    n = max(500, int(n * factor))
     return chess.engine.Limit(nodes=int(n), depth=int(depth_cap)), int(n)
 
 
@@ -96,8 +97,14 @@ class SFSearcher:
 
     def __init__(self, path: str, fallback, threads: int = 1, hash_mb: int = 32,
                  nodes_table=(6000, 20000, 40000, 80000), depth_cap: int = 14,
-                 log=None, fog: float = 1.0):
+                 log=None, fog: float = 1.0, target_ms: float = 3.5):
         self.path = path
+        # Adaptive node budget (Dec 3, arena stderr bhfup82p): the arena box ran
+        # 4000-node calls in 7.9 ms (3 ms here), so only round 1 completed. Track
+        # engine nodes/s and scale every budget so a depth-3 call takes ~target_ms
+        # of wall time on whatever box we are on (floor 25% of the table).
+        self.target_s = float(target_ms) / 1000.0
+        self.nps = None
         self.fog = float(fog)                # scale on evaluator.fog_terms
         self.fallback = fallback            # cpp searcher or None
         self.nodes_table = tuple(nodes_table)
@@ -127,6 +134,13 @@ class SFSearcher:
         self.startup_ms = (time.perf_counter() - t0) * 1000.0
         self.name = self.engine.id.get('name', 'stockfish')
 
+    def speed_factor(self) -> float:
+        """Scale on the node table so a base (depth<=3) call costs ~target_s."""
+        if not self.nps:
+            return 1.0
+        want = self.nps * self.target_s
+        return max(0.25, min(1.0, want / float(self.nodes_table[0])))
+
     # -- lifecycle ---------------------------------------------------------
     def new_turn(self):
         self.cache.clear()
@@ -142,7 +156,40 @@ class SFSearcher:
         """This turn's engine usage (counters since new_turn)."""
         c0, h0, f0, s0 = getattr(self, '_turn0', (0, 0, 0, 0.0))
         return (f'sf calls={self.calls - c0} hits={self.hits - h0} '
-                f'fb={self.fallbacks - f0} {(self.seconds - s0) * 1000:.0f}ms')
+                f'fb={self.fallbacks - f0} {(self.seconds - s0) * 1000:.0f}ms '
+                f'nps={int(self.nps / 1000) if self.nps else 0}k x{self.speed_factor():.2f}')
+
+    # -- their move on a board (opponent-view model, bot/opp_view_sf.py) -----
+    def best_move(self, board, nodes: int):
+        """Engine best move on `board` (any side to move) with a node budget;
+        None when the position is chess-invalid or the engine is unavailable."""
+        if self.dead:
+            return None
+        key = ('bm', board.board_fen(), board.turn, board.castling_rights, int(nodes))
+        if key in self.cache:
+            return self.cache[key]
+        b = chess.Board(None)
+        b.set_fen(board.fen())
+        b.castling_rights = b.clean_castling_rights()
+        if b.ep_square is not None and not b.has_legal_en_passant():
+            b.ep_square = None
+        if b.status() != chess.STATUS_VALID or not any(b.legal_moves):
+            self.cache[key] = None
+            return None
+        t0 = time.perf_counter()
+        try:
+            result = self.engine.play(b, chess.engine.Limit(nodes=int(nodes)))
+            move = result.move
+        except chess.engine.EngineTerminatedError as error:
+            self.dead = True
+            self.log(f'[bot] stockfish died ({error}); C++ kernel for the rest of the game')
+            return None
+        except Exception:
+            return None
+        self.seconds += time.perf_counter() - t0
+        self.calls += 1
+        self.cache[key] = move
+        return move
 
     # -- the value ---------------------------------------------------------
     def _fallback(self, board, side, depth):
@@ -158,7 +205,8 @@ class SFSearcher:
             return t
         if self.dead:
             return self._fallback(board, side, depth)
-        limit, n = _limit_for(depth, self.nodes_table, self.depth_cap)
+        limit, n = _limit_for(depth, self.nodes_table, self.depth_cap,
+                              self.speed_factor())
         key = (board.board_fen(), board.turn, board.castling_rights,
                board.ep_square, n, side)
         hit = self.cache.get(key)
@@ -197,8 +245,13 @@ class SFSearcher:
             self.log(f'[bot] stockfish analyse failed ({str(error)[:80]}); '
                      f'kernel for this call')
             return self._fallback(board, side, depth)
-        self.seconds += time.perf_counter() - t0
+        dt = time.perf_counter() - t0
+        self.seconds += dt
         self.calls += 1
+        done = info.get('nodes') or n
+        if dt > 0.0005 and done >= 500:
+            obs = done / dt
+            self.nps = obs if self.nps is None else 0.7 * self.nps + 0.3 * obs
         if DEBUG:
             self.log(f'[sf]   -> {(time.perf_counter() - t0) * 1000:.0f}ms '
                      f'{info.get("score")} d{info.get("depth")}')
@@ -243,7 +296,7 @@ def close_sf():
 
 def get_sf_searcher(path: str | None = 'auto', fallback=None, threads: int = 1,
                     nodes_table=None, depth_cap: int = 14, log=None,
-                    fog: float = 1.0):
+                    fog: float = 1.0, target_ms: float = 3.5):
     """Process-wide singleton (one engine per bot process). None when the
     engine is unavailable or disabled — callers keep the C++ kernel."""
     global _SEARCHER, _TRIED
@@ -262,7 +315,8 @@ def get_sf_searcher(path: str | None = 'auto', fallback=None, threads: int = 1,
         if nodes_table is not None:
             kwargs['nodes_table'] = nodes_table
         _SEARCHER = SFSearcher(binary, fallback, threads=threads,
-                               depth_cap=depth_cap, log=_log, fog=fog, **kwargs)
+                               depth_cap=depth_cap, log=_log, fog=fog,
+                               target_ms=target_ms, **kwargs)
     except Exception as error:
         _log(f'[bot] eval: handcrafted (stockfish failed to start: '
              f'{str(error)[:100]})')

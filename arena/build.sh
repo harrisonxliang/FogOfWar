@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 # stockfish/stockfish; zip transport can drop the exec bit, so restore it.
 # If the engine is missing or will not start, bot/sf_search.py fails open
 # to the C++ kernel - this line can never break the bot.
-chmod +x stockfish/stockfish 2>/dev/null || true
+chmod +x stockfish/stockfish run.sh build.sh 2>/dev/null || true
 # -O3 -funroll-loops: ~10-25% faster search = deeper in the same budget, no
 # behaviour change (differential tests unchanged). NO -march=native here: the
 # arena build and run machines may differ, and an illegal-instruction trap

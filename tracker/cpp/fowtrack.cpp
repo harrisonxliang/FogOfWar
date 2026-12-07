@@ -551,6 +551,7 @@ const u64 S_CENTER = bit(27) | bit(28) | bit(35) | bit(36);  // d4 e4 d5 e5
 const double S_CENTER_PAWN = 14, S_UNDEVELOPED = 18;
 const double S_PASSED[8] = {0, 0, 10, 20, 35, 60, 100, 0};
 // Endgame terms — mirror boardeval.evaluator exactly (differential-tested).
+static bool S_ENDGAME_ON = false;  // mirror of evaluator.ENDGAME_ON (ft_set_endgame)
 const double S_EG_PHASE = 1300, S_KING_CENTER = 9, S_KING_PROX = 6,
              S_ROOK_OPEN = 16, S_ROOK_CUT = 20;
 inline int center_dist(int coord) { return std::min(std::abs(coord - 3), std::abs(coord - 4)); }
@@ -579,7 +580,24 @@ struct STables {
         }
     }
 } s_tables_init;
-const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8;
+const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12, S_QEXPOSURE = 6;  // mirror evaluator
+// Piece exposure (mirror evaluator.PIECE_EXPOSURE_*): per unseen square from
+// which an enemy piece could capture a N/B/R (+ the two pawn-attack squares),
+// x S_PEXP_DEF if the piece is defended. S_PIECE_EXPOSURE is the runtime scale
+// (ft_set_piece_exposure; configs.piece_exposure).
+const double S_PEXP_N = 4.0, S_PEXP_B = 4.0, S_PEXP_R = 3.0, S_PEXP_DEF = 0.35;
+static double S_PIECE_EXPOSURE = 1.0;
+static double S_KQ_EXPOSURE = 1.0;   // ft_set_kq_exposure
+static bool S_DELTA_ON = true;       // ft_set_delta: qsearch delta pruning
+// mirror evaluator._exposure: unseen squares from which an enemy piece could
+// attack `sq` now or next move.
+inline int s_exposure(const World& w, int sq, u64 unseen, u64 them, u64 occ) {
+    int e = 0;
+    if (w.bb[KNIGHT] & them) e += popcnt(KNIGHT_ATT[sq] & unseen);
+    if ((w.bb[ROOK] | w.bb[QUEEN]) & them) e += popcnt(ortho_att(sq, occ) & unseen);
+    if ((w.bb[BISHOP] | w.bb[QUEEN]) & them) e += popcnt(diag_att(sq, occ) & unseen);
+    return e;
+}
 const int S_QDEPTH = 12;  // quiescence safety cap
 
 inline u64 attackers_bb(const World& w, int s, int by) {
@@ -650,7 +668,7 @@ double s_eval(const World& w, int side, bool fog) {
     // the phase factor is 0 for both colors, so skip the whole block — it was
     // costing 2x eval time (4.3->2.0 Mnode/s) at every middlegame leaf.
     const double np_w = nonpawn_material(w, WHITE), np_b = nonpawn_material(w, BLACK);
-    if (np_w < S_EG_PHASE || np_b < S_EG_PHASE)
+    if (S_ENDGAME_ON && (np_w < S_EG_PHASE || np_b < S_EG_PHASE))
     for (int c = 0; c <= 1; c++) {
         const double sign = (c == side) ? 1.0 : -1.0;
         const double enemy_np = (!c == WHITE) ? np_w : np_b;
@@ -681,7 +699,31 @@ double s_eval(const World& w, int side, bool fog) {
             const u64 key = (w.bb[KNIGHT] | w.bb[BISHOP] | w.bb[ROOK]
                              | w.bb[QUEEN] | w.bb[KING]) & w.occ[c];
             const int seen = popcnt(key & vis[!c]);
-            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen);
+            // King exposure (mirror evaluator.fog_terms): unseen squares from
+            // which an enemy piece could attack this king now or next move.
+            const u64 unseen = ~vis[c], them = w.occ[!c];
+            const u64 occ = w.occ[0] | w.occ[1];
+            const int exposure = s_exposure(w, king, unseen, them, occ);
+            int q_exposure = 0;
+            for (u64 q = w.bb[QUEEN] & w.occ[c]; q; q &= q - 1)
+                q_exposure += s_exposure(w, lsb(q), unseen, them, occ);
+            double p_exposure = 0.0;
+            if (S_PIECE_EXPOSURE != 0.0) {
+                const bool has_pawns = (w.bb[PAWN] & them) != 0;
+                const u64 pawn_src = ~(RANK_MASK[0] | RANK_MASK[7]);
+                const int ptypes[3] = {KNIGHT, BISHOP, ROOK};
+                const double pcp[3] = {S_PEXP_N, S_PEXP_B, S_PEXP_R};
+                for (int t = 0; t < 3; t++)
+                    for (u64 b = w.bb[ptypes[t]] & w.occ[c]; b; b &= b - 1) {
+                        const int s = lsb(b);
+                        int ex = s_exposure(w, s, unseen, them, occ);
+                        if (has_pawns) ex += popcnt(PAWN_ATT[c][s] & unseen & pawn_src);
+                        if (ex) p_exposure += pcp[t] * ex * (attackers_bb(w, s, c) ? S_PEXP_DEF : 1.0);
+                    }
+            }
+            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
+                             - S_KQ_EXPOSURE * (S_EXPOSURE * exposure + S_QEXPOSURE * q_exposure)
+                             - S_PIECE_EXPOSURE * p_exposure);
         }
     }
     return score;
@@ -758,7 +800,7 @@ double s_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int 
     // positional terms the stand-pat eval carries.
     const double DELTA_MARGIN = S_PIECE[PAWN];
     for (const Move& m : mv) {
-        if (!evade) {
+        if (!evade && S_DELTA_ON) {
             int victim = type_at(w, m.to);
             if (victim != KING) {
                 double gain = (victim < 0 ? 0.0 : S_PIECE[victim]) + DELTA_MARGIN;
@@ -837,6 +879,10 @@ FT_API void ft_stats(void* h, long long* out) {
 }
 
 // ---- search kernel exports (P3; board as the same 11-u64 field layout) ----
+FT_API void ft_set_endgame(int on) { S_ENDGAME_ON = on != 0; }
+FT_API void ft_set_piece_exposure(double scale) { S_PIECE_EXPOSURE = scale; }
+FT_API void ft_set_kq_exposure(double scale) { S_KQ_EXPOSURE = scale; }
+FT_API void ft_set_delta(int on) { S_DELTA_ON = on != 0; }
 FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {
     World w = from_fields(fields);
     return s_eval(w, side ? WHITE : BLACK, fog != 0);
@@ -848,4 +894,37 @@ FT_API double ft_search(const unsigned long long* fields, int side, int depth,
     double value = s_search(w, ctx, depth, -1e18, 1e18);
     if (nodes_out) *nodes_out = ctx.nodes;
     return value;
+}
+
+// Breadth pass (P3, Dec 3): quiescence value of every (world, our-move) pair over
+// an ARBITRARY world list, in one call. The planner's rounds search 16-32 sampled
+// worlds deeply; this prices the 1-ply-visible material picture (hanging pieces,
+// exchanges, king captures) over the FULL scored set (<=1536 worlds) and is used
+// as a control variate: V = V_deep(sample) + (B_full - B_sample). Arena losses
+// rlkq4lbn/w834e5ye: a queen taken by a hidden rook/knight present in 18% of the
+// belief mass but in none of the sampled worlds.
+//   fields: n_worlds x 11 u64 (to_fields layout), us to move in every world;
+//   moves:  n_moves x 3 int8 (from, to, promo piece index or -1);
+//   out:    n_moves x n_worlds doubles, FT_BREADTH_ILLEGAL where the move is not
+//           pseudo-legal in that world (caller renormalises).
+const double FT_BREADTH_ILLEGAL = -1e300;
+FT_API void ft_qsearch_batch(const unsigned long long* fields, long long n_worlds,
+                             const signed char* moves, long long n_moves, int side,
+                             double* out) {
+    std::vector<Move> legal;
+    for (long long wi = 0; wi < n_worlds; wi++) {
+        World w = from_fields(fields + wi * 11);
+        gen_moves(w, ~0ULL, ~0ULL, legal);
+        for (long long mi = 0; mi < n_moves; mi++) {
+            const Move m{moves[mi * 3], moves[mi * 3 + 1], moves[mi * 3 + 2]};
+            bool ok = false;
+            for (const Move& l : legal)
+                if (l.from == m.from && l.to == m.to && l.promo == m.promo) { ok = true; break; }
+            if (!ok) { out[mi * n_worlds + wi] = FT_BREADTH_ILLEGAL; continue; }
+            World child = w;
+            push(child, m);
+            SearchCtx ctx{side ? WHITE : BLACK, true, 0};
+            out[mi * n_worlds + wi] = s_qsearch(child, ctx, -1e18, 1e18, S_QDEPTH);
+        }
+    }
 }

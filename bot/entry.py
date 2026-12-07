@@ -39,7 +39,64 @@ OBSERVATION_CHARACTERS = frozenset('?-PNBRQKpnbrqk')
 # planner saturated; moves 25+ then got 3-5 s, exactly where pieces were
 # lost to hidden attackers the 8-world sample missed (rlkq4lbn ply 49).
 # Opponents spend ~4.3 s/move flat. Never binds at 60+1.
-MOVE_CAP = 6.0
+# 7.5 (v11): at 6.0 the v10 arena games ended with 70-140 s unused (4.9 s/move
+# average); remaining/16 still takes over below ~110 s so long games don't starve.
+MOVE_CAP = 7.5
+
+
+def add_plausibility(log_weights, worlds, side, cfg):
+    """Plausibility prior (configs.plaus_temp): a strong opponent's hidden
+    pieces sit where they are useful, so weight each scored world by the kernel
+    eval from THEIR view. ~20 us per world. Fail-open."""
+    try:
+        from bot.cpp_search import cpp_eval
+        plaus = np.array([cpp_eval(w, not side, fog=bool(cfg.plaus_fog))
+                          for w in worlds], dtype=float)
+        return np.asarray(log_weights, dtype=float) + plaus / cfg.plaus_temp
+    except Exception:
+        return log_weights
+
+
+def set_kernel_toggles(cfg) -> None:
+    """King/queen exposure scale and qsearch delta pruning (Python + kernel)."""
+    try:
+        import boardeval.evaluator as evaluator
+        evaluator.KQ_EXPOSURE_SCALE = float(cfg.kq_exposure)
+        from bot.cpp_search import _get
+        lib = _get()
+        if lib is not None:
+            if hasattr(lib, 'ft_set_kq_exposure'):
+                lib.ft_set_kq_exposure(float(cfg.kq_exposure))
+            if hasattr(lib, 'ft_set_delta'):
+                lib.ft_set_delta(1 if cfg.delta_prune > 0 else 0)
+    except Exception:
+        pass
+
+
+def set_piece_exposure(scale: float) -> None:
+    """Mirror configs.piece_exposure into the Python evaluator and the kernel."""
+    try:
+        import boardeval.evaluator as evaluator
+        evaluator.PIECE_EXPOSURE_SCALE = float(scale)
+        from bot.cpp_search import _get
+        lib = _get()
+        if lib is not None and hasattr(lib, 'ft_set_piece_exposure'):
+            lib.ft_set_piece_exposure(float(scale))
+    except Exception:
+        pass
+
+
+def set_endgame_terms(on: bool) -> None:
+    """Mirror configs.endgame_terms into the Python evaluator and the kernel."""
+    try:
+        import boardeval.evaluator as evaluator
+        evaluator.ENDGAME_ON = bool(on)
+        from bot.cpp_search import _get
+        lib = _get()
+        if lib is not None and hasattr(lib, 'ft_set_endgame'):
+            lib.ft_set_endgame(1 if on else 0)
+    except Exception:
+        pass
 
 
 def budget_for(remaining: float, increment: float) -> float:
@@ -122,6 +179,9 @@ def main():
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
     if weighter is not None:
+        weighter.topk = cfg.belief_topk > 0
+        weighter.topk_random = int(cfg.belief_topk_random)
+    if weighter is not None:
         print('[bot] belief weighting: ON', file=sys.stderr, flush=True)
     if cfg.eval_mode == 'stockfish':
         # Start the engine during init (15 s allowed, ~0.4 s needed) so the
@@ -140,6 +200,9 @@ def main():
 
     tracker_seconds = 0.0  # spent on observations since our last move
     recent_ucis = []  # our last few moves, for the oscillation discourager
+    set_endgame_terms(cfg.endgame_terms > 0)
+    set_piece_exposure(cfg.piece_exposure)
+    set_kernel_toggles(cfg)
     repeat_counts = {}  # (observation, uci) -> times played (draw steering)
     last_value = 0.0    # planner's aggregate value of our last move (cp)
     last_observation = ''
@@ -180,6 +243,19 @@ def main():
                 print(f'[bot] world scoring failed ({error}); uniform this turn',
                       file=sys.stderr, flush=True)
                 worlds, log_weights = tracker.worlds(), None
+        if log_weights is not None and cfg.belief_temp != 1.0:
+            # Calibrated temperature (configs.belief_temp): the raw capmark
+            # weights are overconfident on real replays.
+            log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
+        if log_weights is not None and cfg.plaus_temp > 0:
+            log_weights = add_plausibility(log_weights, worlds, side, cfg)
+        if cfg.opening_prior > 0 and len(worlds) > 1:
+            from bot.opening_prior import add_opening_prior
+            plies_played = 2 * our_move_count + (0 if side else 1)
+            base = (log_weights if log_weights is not None
+                    else np.zeros(len(worlds)))
+            log_weights = add_opening_prior(base, worlds, plies_played,
+                                            cfg.opening_alpha)
         score_seconds = belief_info.get('score_s', 0.0)
         budget = max(0.1, min(budget_for(remaining, increment)
                               - tracker_seconds - score_seconds,
@@ -188,7 +264,8 @@ def main():
             # Opening cap: arena logs showed 10-13 s burned per move on plies
             # 1-10 (tiny |S|, nothing at stake), leaving rounds=1 through the
             # middlegame where games are decided. Save it for later.
-            budget = min(budget, 3.0)
+            if cfg.opening_cap > 0:
+                budget = min(budget, cfg.opening_cap)
         # Low-|S| cap (v7.1, after a 34 s opening move vs Instructors): when
         # the tracker is near-certain of the board, a full depth-7 deep
         # schedule on 1-2 worlds can blow tens of seconds for little gain.
@@ -220,11 +297,35 @@ def main():
             if seen:
                 extra[mv] = (-70.0 * seen if losing
                              else max(extra.get(mv, 0.0), 70.0 * seen))
-        uci, diag = plan_move(
-            worlds, legal, side, cfg, budget, rng,
-            danger_index=0 if tracker.danger() else None,
-            log_weights=log_weights, extra_penalties=extra,
-            ply=getattr(weighter, 'ply', our_move_count * 2))
+        # Fog SEE hedge for captures (Dec 4, bot/capture_risk.py): P(hidden
+        # recapture | destination exposure in OUR observation) x capturer value.
+        if cfg.capture_risk > 0:
+            try:
+                from bot.capture_risk import capture_risk_penalties
+                crisk = capture_risk_penalties(last_observation, side, legal, worlds, cfg.capture_risk)
+                for mv, cp in crisk.items():
+                    extra[mv] = extra.get(mv, 0.0) + cp
+                big = [f'{mv.uci()}-{cp:.0f}' for mv, cp in crisk.items() if cp >= 100]
+                if big:
+                    print('[bot] crisk ' + ' '.join(big), file=sys.stderr, flush=True)
+            except Exception as error:
+                print(f'[bot] capture risk failed ({error})', file=sys.stderr, flush=True)
+        # One-move opening book (Dec 4, corpus): every 1900+ bot opens 1.d4;
+        # as black 1...c6 scores 72% vs e4 / 56% vs d4 for 1800+ players while
+        # our 1...Nf6 went 25% / 36% in arena v12 (black 5-11-2). Arena-only.
+        book = None
+        if cfg.opening_book > 0 and our_move_count == 0:
+            want = 'd2d4' if side else 'c7c6'
+            book = next((mv for mv in legal if mv.uci() == want), None)
+        if book is not None:
+            uci, diag = book.uci(), {'book': want, 'completed_rounds': 0, 'value': 0.0}
+            print(f'[bot] book {uci}', file=sys.stderr, flush=True)
+        else:
+            uci, diag = plan_move(
+                worlds, legal, side, cfg, budget, rng,
+                danger_index=0 if tracker.danger() else None,
+                log_weights=log_weights, extra_penalties=extra,
+                ply=getattr(weighter, 'ply', our_move_count * 2))
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)
@@ -248,10 +349,11 @@ def main():
         print(f'[bot] ply move={uci} rounds={diag["completed_rounds"]} '
               f'cpp={1 if diag.get("cpp") else 0} '
               f'clock={remaining:.1f} worlds={len(worlds)} tracker={tracker_seconds:.2f}s '
-              f'S_after={size} scored={belief_info.get("scored", 0)} '
+              f'S_after={size} scored={belief_info.get("scored", 0)}{"/topk" if belief_info.get("topk") else ""} '
               f'risk_floor={risk.get("floor", 0):.3f} '
               f'allowed={risk.get("allowed", "?")}/{risk.get("legal", "?")} '
-              f'{diag.get("sf") or ""}',
+              f'{diag.get("sf") or ""} '
+              f'{("breadth=%dw/%dms" % (diag["breadth"]["worlds"], diag["breadth"]["ms"])) if diag.get("breadth") else ""}',
               file=sys.stderr, flush=True)
         tracker_seconds = 0.0
 

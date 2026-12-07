@@ -422,3 +422,358 @@ Arena forensics, v9 (0-4: duck x2 at 2004, Troup x2 at 1471), via replay_debug:
   the 2.2% floor, king moves 55-77%. Belief-model failure (capmark), not planner.
 - 6jt1yjsi ply 13 (Nxd5 into a hidden c6 pawn): local code ranks it 23rd;
   needs the arena private stderr to tell weighting-failed from variance.
+
+## Dec 3 night — the variance leak, measured: belief temperature + breadth control variate
+Arena private stderr of 6jt1yjsi (v9 vs duck) shows a HEALTHY bot at the Nxd5
+blunder: weighting ON, rounds=3, 1536 of 5508 worlds scored, 11.7 s used. Yet
+replay_debug with the SAME code: seed 1 -> b2b3 (Nxd5 rank 23, -10.7), seed 2 ->
+Nxd5 FIRST (+207), seed 3 -> b2b3 (Nxd5 rank 21). The move is decided by which
+worlds get sampled. Two causes, both now addressed:
+1. OVERCONFIDENT BELIEF. Calibration (scratchpad calib.py): at every ply with
+   |S| <= 1536 the true board is among the scored worlds; mean log P(true world):
+   uniform -4.631; capmark T=0.5 -7.52, T=1 -4.79 (WORSE than uniform, -0.16
+   nats), T=1.5 -4.10, T=2 -3.88, T=3 -3.81 (+0.82 nats), T=5 -3.95. Top-3 worlds
+   carry 60% of the mass on average at T=1. 582 positions, our 16 arena games.
+   => configs.belief_temp = 3.0, applied to log_weights in entry.py/replay_debug
+   before sampling, aggregation and the veto. (Cross-check on 20 other teams'
+   games and on checkpoints/v2 running.)
+2. K-WORLD SAMPLE MISSES THE HIDDEN ATTACKER. bot/breadth.py + C++
+   ft_qsearch_batch: kernel quiescence value of every (world, move) pair over the
+   full scored set (<= breadth_worlds=512 heaviest, ~30-45 us/pair, capped at 20%
+   of the move budget), used as a control variate per round and deep stage:
+   V = V_deep(sample) + (B_full - B_sample). Exact vs cpp_search(depth 0): 0
+   mismatches on 152 pairs. Never touches king-loss/win entries (veto intact).
+A/B (T=3 + breadth vs T=1, no breadth; both hybrid SF; 60+1 x16) running:
+local_games/temp_breadth. Time manager v3 (6 s cap) is in both.
+Cross-checks: 20 OTHER teams' replays (any side's observations) give the same
+curve — capmark T=1 +0.16 nats over uniform, T=2 +0.99, T=3 +1.01, T=5 +0.82;
+checkpoints/v2 on our games: T=1 -0.30, T=3 +0.71. So T=3 is robust across data
+and models, and the v8->v9 model swap did NOT cause v9's 0-8.
+With T=3 + breadth: 6jt1yjsi ply 12 Nxd5 is out of the top 3 under all seeds
+(h2h4/b2b3 chosen); rlkq4lbn ply 49 at the arena's 3.4 s budget plays e6e5/a7a5
+under all seeds (Qf6 gone). v9 kill table (8 losses): every king fell to a HIDDEN
+piece (rook/queen/knight); no centralisation pattern distinguishes v9 from v8.
+
+## Dec 3 night — v8 vs v9 (9-5 vs 0-8): the endgame terms are switched OFF
+v8 = d75f2ba (capmark backend). v9 added: endgame terms (7f78924, Python+C++),
+their gate + low-|S| cap (7396c8d), -O3 build, method C code (inactive for A),
+crash fix, MVV-LVA (bit-identical), delta pruning (99.1% same root move). The
+only unvalidated eval change is the endgame terms (king centralisation / march
+toward the enemy king / rook activity when the enemy's non-pawn material < 1300).
+Stockfish now owns endgame technique in the rounds and deep stage, so the terms
+only remain in the shortlist/reply eval, the breadth pass and the kernel
+fallback, where they add unvalidated noise. configs.endgame_terms = 0 (runtime
+switch mirrored Python/C++ via ft_set_endgame; --cfg endgame_terms=1 to test).
+Delta pruning stays: it only shapes the breadth pass and the SF-dead fallback.
+Breadth pass cost estimate made adaptive (EMA of measured s/pair): under CPU
+contention the fixed 45 us/pair under-estimated 2-3x (969 ms of a 3 s budget).
+
+## Dec 3 night — king EXPOSURE term (user's ask: "penalize pieces not protecting the king")
+In fog chess a king is not protected by defenders (a captured king ends the game,
+there is no recapture) but by VISION over the lines to it: an attacker arriving
+on a square we see is vetoed by the risk filter, one arriving on a square we do
+not see kills. All eight v9 kings fell to hidden rooks/queens/knights.
+Measure: exposure = # unseen squares from which an enemy piece could attack the
+king now or next move = unseen knight squares + unseen open ray squares up to and
+including the first blocker, each gated on the enemy still owning that piece type.
+Corpus fit (scratchpad exposure.py; 1406 decisive arena games, 211k position-side
+samples, any team, any side): P(own king captured within 6 plies) by exposure
+0-2: 1.6%, 3-5: 7.6%, 6-8: 16.6%, 9-12: 30.2%, 13+: 45%. Controlling for
+material (|diff| <= 2 pawns): 0.9% -> 3.3% -> 6.0% -> 9.0%. Logistic with
+material: logit = -4.23 + 0.169*exposure - 0.173*matdiff => odds x1.18 per
+unseen square; one square ~ one pawn in snipe odds. Weight: 12 cp/square
+(~3.4% sustained game loss-prob per unit ~ 15 cp near equality; conservative;
+tune in the arena). Symmetric (their exposure from THEIR vision is our bonus =
+the fog-attack incentive). Lives in evaluator.fog_terms + C++ s_eval fog block
+(mirrored; bitboard form verified equal to the ray-walk measure on 600 random
+position-colour pairs), so it reaches the SF hybrid (SF cp + fog_terms), the
+kernel leaves, and the breadth pass alike.
+
+## Dec 3 evening — v10 in the arena: 35-45 over 80 games, Elo 1360 -> 1446
+Recent window (16 games): 8-8; wins vs <=1530 (baseline, NeuMan 1060, TA
+Baseline P 1290, multiagents in a bar 1530 x2), losses vs Troup 1515 (x2, now
+0-6 lifetime vs Troup across v9/v10), fog remover 1583 (x2), In Pawn Sight 1840
+(x2), Preface 1876 (x2). Every loss: king taken by a hidden piece after bleeding
+material to hidden captures; 4 of 8 feature a QUEEN taken by a hidden piece.
+Time: 6 s cap binds moves 9-40 (opponents ~3 s), games end with 70-140 s
+unused -> MOVE_CAP 7.5. Replays through the current code:
+- bhfup82p ply 27 (we played Bf5xc2 with a VISIBLE pawn on d7 attacking our
+  rook; dxc8=R followed): local code ranks f5c2 6th at every budget from 0.3 s
+  (rounds=0 -> fallback plays Bxd7) to 6 s (Rd8/Bxd7). The arena spent exactly
+  4.0 s = the |S|<=4 cap while the exact |S| is 135 => the arena tracker was
+  NOT in the exact state (truncated/rebuilt on the slow box?). Needs the arena
+  stderr (worlds=, S_after=, rounds=, breadth=). Simulation with a starved
+  tracker budget running.
+- oku9y7m7 ply 23 (Ne7-g6 opened the diagonal to a hidden Bh4 -> Bxd8): local
+  values within 15 cp, e7g6 4th or absent by seed; belief put no weight on the
+  h4 bishop. Belief-model limitation; breadth pass cannot help if the worlds
+  carry no mass.
+- pb79j44q ply 24 (Bxf6 leaving Qa4 to a hidden Nb6): local reproduces (+67,
+  best). A believed-cheap gamble; queen-exposure term now charges the a4 queen's
+  unseen knight squares.
+Added QUEEN_EXPOSURE_CP = 6 (corpus: hidden queen loss within 6 plies 0.44% at
+0 unseen attack squares -> 1.5-2.0% at 1-6; a slider sees its own rays so this
+is knight hops and opened lines).
+
+## Dec 3 — structural round (all CORPUS-fitted; see CHANGELOG.md for the schema map)
+1. CHOICE: win-probability aggregation. Fit on 4677 decisive arena games (167k
+   samples, plies >= 10): logit P(white wins) = 0.14 + 0.40 x lead_pawns; by phase
+   the slope is 0.23 (plies 10-30), 0.36 (30-60), 0.53 (60+) => cp per logit unit
+   433 / 281 / 190. Empirical: +1 pawn 65%, +2 79%, +3 88%, -3 28%. FoW is far
+   more decisive per pawn than chess. decide.aggregate(wp_scale) now averages
+   sigma(cp/scale) (king loss/win pinned at 0/1), applies the lam worst-case tilt
+   in that space, and returns scale x logit(agg) so downstream cp thresholds
+   (draw steering -300, LOSS_SCORE veto on raw values) are untouched.
+   planner.wp_scale_for(ply) applies the phase factors (1.55 / 1.0 / 0.68 x 280).
+   Unit test: ahead -> prefers the safe line at equal cp mean; behind -> the gamble.
+2. BELIEF: opening position-frequency prior. Held-out (621 positions, plies 2-16,
+   |S| 4-1536): uniform -4.535; capmark/3 -2.953 (+1.58); prior alone (a=0.1)
+   -3.027 (+1.51); prior + capmark/3 -2.599 (+1.94). True position in table 62%.
+   Table: 180k (ply, position) keys from 31k games, 1.4 MiB npz, blake2b-8 keys.
+3. BELIEF: plausibility prior hook (opponent-view kernel eval / T2) — fit pending.
+4. OPPONENT MODEL: Stockfish ghost-board reply (bot/opp_view_sf.py), beta-mixed.
+   OFF by default: self-play cannot measure it (both bots fog-blind); the arena
+   can. Smoke clean at beta=0.5 (~2x engine calls).
+5. OPPONENT MODEL: per-opponent prior oracle test running (is a per-opponent table
+   sharper than the population table when identity is known?).
+A/B running: defaults (1+2) vs v11 config (wp_scale=0, opening_prior=0); metric of
+interest is conversion (win | first piece), not just score.
+5 (result). Fingerprinting end to end (scratchpad oppfp.py): per-opponent CSR tables
+   over the population keys; posterior over 57 players updated each ply by the
+   fraction of each player's games consistent with our world set; world prior =
+   posterior-weighted counts. Identification top-1: 0-7% at plies 2-5, 11-25% at
+   plies 6-16. Held-out log P(true): capmark/3 -2.916; + population prior -2.566;
+   + fingerprint mixture -2.679 (WORSE); + oracle identity -2.253. Verdict: the
+   oracle gain (+0.31 here, +0.46 earlier) is real but the opening positions do
+   not carry the identity; a usable signal would need their move timing or style
+   features we do not observe. REJECTED; population prior ships.
+
+## Dec 3 — bhfup82p Bxc2 SOLVED (arena stderr): the arena box is 2.5-5x slower
+The move line: rounds=1, sf calls=360 in 2830 ms (7.9 ms/call at 4000 nodes vs
+3 ms on the dev box), breadth=135w/1417ms (238 us per world x move pair vs 45 us
+locally; the previous move measured 58 us -> the box is also very VARIABLE, likely
+sharing cores with the opponent process). Budget 6 s = 1.4 s breadth + 2.8 s for
+round 1 + overhead -> round 2 (8 worlds x 44 moves ~ 2.8 s) never completed, so
+the move came from ROUND 1 = the static shortlist of 6 built on one sampled world,
+which did not contain Bxd7 or Rd8; Bxc2 (-446 on the true world) was the best of a
+bad six. Locally the same code finishes 2-3 rounds in 6 s and never plays it.
+Fixes: (1) v11 threat-aware shortlist (top-m by B_full always in round 1) - would
+have put Bxd7/Rd8 in the six; (2) adaptive Stockfish node budget: EMA of engine
+nodes/s scales every node budget so a depth-3 call targets ~3.5 ms wall on ANY box
+(500 knps box -> ~1750 nodes, same rounds as the dev box; floor 25% of the table);
+(3) breadth initial cost estimate 100 us/pair and 15% budget cap (EMA adapts).
+oku9y7m7 e7g6: rounds=2 at 22k worlds (1536 scored, 8 sampled) - a close call
+(values within 15 cp) decided by sampling; the belief had no mass on Bh4. Also
+seen: tracker=1.8-2.0 s on 100k-capped expansions (the cap costs a third of the
+budget on those moves) - a tracker-side item for Christine.
+
+## Dec 4 — win-probability aggregation: REJECTED, and why (important for the write-up)
+Split A/B, WP aggregate alone vs the v11 configuration: 3-13 (0.188); first piece
+won 6/16 vs 10/16; two losses while ahead in material. The theory ("average P(win),
+not cp") assumes a calibrated belief and a per-world payoff that is what it looks
+like. Neither holds in FoW:
+- A sampled world in which our move CAPTURES THEIR KING is +100k cp. In the cp
+  mean, 1 such world in 16 adds +6250 cp - the move is played almost regardless of
+  the rest. In P(win) space it adds 1/16. The cp distortion is a "hunt fog snipes"
+  heuristic, and our wins ARE fog snipes (median 47 plies). The realised value of a
+  hidden king attack exceeds its one-step belief mass: the fog-blind opponent does
+  not see it, so the threat persists and compounds over several moves.
+- A sampled world in which we LOSE the king is -100k: in cp space one such world
+  forbids the move (unless all moves have one). In P(win) space a 6% belief risk is
+  a 6% cost and gets accepted - but the belief under-counts hidden attackers (the
+  true world often carries <5% of the mass), so "6%" is frequently 20-30%. The cp
+  paranoia compensates a miscalibrated belief.
+The conversion gap is real but must be addressed without touching decisive worlds:
+candidates are (a) lam raised when ahead in material (risk-aversion on MATERIAL
+variance only), (b) a P(win) transform applied only to |cp| < 3000 with decisive
+worlds kept at +-100k. Not shipped.
+
+## Dec 4 — whole-corpus analysis (31.5k games) + our 166 v10 games: where the material goes
+Method: passes over local_games/arena_bulk + local_games/arena (scratchpad scan.py,
+scan2.py, scan3.py, traj2.py, pexposure.py, analysis1-5.py); bands = players'
+current Elo. Our v8-v10 replays were pulled with
+`/api/games?...&player=<playerId>` (name filters return 400).
+1. Anatomy: ~95% of king captures come from a HIDDEN attacker (walk_hid 32-45%:
+   the loser's own move opened the line; ign_hid 51-63%: the attacker arrived
+   unseen). Nobody walks into a visible attack (<1%). But ~75% of losers are
+   already down >=3 when the king falls: the game is decided by MATERIAL under
+   fog; the king capture is the formality. Top bots castle 88% (median ply 17),
+   <1300 bots 20%, we 83%. King deaths at e1/e8: 4-5% strong vs 29% weak.
+2. Top-bot signature (1900+, 10k player-games): all ten open 1.d4 (we 1.Nf3 /
+   1.e4); black replies c6/c5/Nf6 (we e6/Nf6); 4.0 s/move (Knight Vision 0.3 s
+   at 2062 - time is not the lever); median 90 plies; they make the first >=3
+   swing 54-58% and 76% of those are VISIBLE tactics; draw 8%.
+3. Conversion P(win | own first swing): 1900+ 73%, 1500-1700 52%, v10 47% (v8
+   62%). Resilience P(win | their swing): 66% / 36% / 28%. Lead after the first
+   swing: 1900+ +1.6 (+4 plies) -> +2.8 (+30); v10 +1.5 -> +0.5. In our lost
+   games the "swing" was an even trade (lead gone next ply in 98%) and the
+   bleed comes over the following 30 plies.
+4. THE LEAK - net material lost per game by category (victim side, exchanges
+   netted; H = attacker unseen at decision time, V = visible):
+      band        H_recap  H_snipe  V_hang  total  opp.total  balance
+      1500-1700     0.48     3.24    0.61    4.38    3.67      -0.72
+      1900+        -1.01     1.72    0.45    1.11    3.86      +2.75
+      US v10        0.40     5.49    0.69    6.67    2.35      -4.32
+      US v8         0.38     2.88    0.21    3.50    4.17      +0.67
+   v10 loses 5.49 pts/game to hidden snipes of N/B/R that are NOT recaptures
+   (band 3.24, 1900+ 1.72); every other category sits at band level. Top bots
+   get 75% of snipes against them recaptured, we 45%. v10 losses: 8.2/game.
+   Band regression: ~5 score points per point of balance (~35 Elo/point).
+5. Behaviour: our pieces sit on more unseen attack squares (2.38 vs 2.06 per
+   piece; knights 5.05 vs 4.21) and are undefended more often (29% vs 24%);
+   P(free hidden loss) per piece-position 0.59% vs 0.22% (2.7x).
+6. Fit (pexposure.py, 2712 games, 752k piece-positions, K=4 plies): undefended
+   knight P(hidden non-recapture loss) 0.3% at 0 unseen attack squares -> 2.2%
+   (3-4) -> 5.3% (7-9) -> 8.2% (10+); defended pieces' FREE loss 5-10x lower.
+   Logistic odds x1.19-1.26 per square (N/B/R), defended x0.6-0.73. Queen flat
+   (already covered by QUEEN_EXPOSURE_CP). A knight sees its own knight
+   squares, so its exposure is open diagonals/files + the two pawn squares.
+   => PIECE_EXPOSURE_CP N/B 4, R 3 cp per unseen attack square (incl. pawn
+   squares, ranks 2-7), x0.35 if defended; Python + C++ mirrored (parity
+   636x2 ok); configs.piece_exposure (ft_set_piece_exposure). A/B "pexp":
+   defaults vs piece_exposure=0, 16 games, local_games/pexp - PENDING. Judge
+   by score AND by H_snipe net/game per side (scan3 on the replays).
+7. v8 vs v12 head-to-head (arena v8 = 7396c8d in a worktree, own DLL): 7 clean
+   games 4-3 v8 (v8 lost 8.0/game to snipes there, v12 2.3 - self-play does
+   not reproduce the arena H_snipe gap); 10 more running, local_games/
+   v8_vs_v12b (ref piece_exposure=0). Arena-adjusted: v8 perf 1602 [1422,1795]
+   on 24 games, v10 1517 [1438,1590]; same 11 opponents 58% vs 54%.
+8. Openings: within-player comparisons mildly favour 1.d4 (duck 72/63 vs c4;
+   Fogbreakers d4 65% vs Nf3 24%); black vs d4: c6/c5 >= Nf6/d5 (Greek Gift
+   c6 83%; Next c6 60% vs Nf6 47%). Candidate: 1-2 move book (1.d4; vs d4
+   c6/c5; vs e4 c6). Arena-only validation.
+
+## Dec 4 morning — piece exposure REJECTED (A/B 6-9); v8 vs v12 head-to-head; harness pitfalls
+- pexp (defaults vs piece_exposure=0, 60+1, 15 valid games): cand 6-9. The term
+  did what it was built to do to PLACEMENT (mean unseen attack squares per piece
+  2.01 vs 2.28, knights 4.12 vs 4.88, undefended 30% vs 36%) but the cand lost
+  MORE to hidden snipes (7.2 vs 4.3 pts/game) and sniped the ref's pieces at
+  less than half the rate (P(hidden loss) per ref piece-position 0.78% vs 1.88%
+  for cand pieces). A piece that attacks into the fog is by definition exposed:
+  taxing exposure taxes our own sniping more than it saves. Default 0; code kept
+  (configs.piece_exposure) for a possible defended-only or endgame-only variant.
+- v8 (7396c8d worktree, kernel bot) vs v12 (SF hybrid), 17 valid games at 60+1:
+  v8 10-7. White won 14/17 (self-play at 60+1 is first-mover heavy). v12's 10
+  losses: in 7 it made the first swing and still ended <= -3 (median ply 92) -
+  the arena conversion failure reproduces vs v8. Queen pattern: v12's queen
+  grabs (QxPh / QxBh / QxNh) answered by RxQ / QxQ / NxQh (poisoned captures).
+- Capture-risk fit (capturerisk.py, 3000 games, 33k captures with no VISIBLE
+  attacker on the destination): P(hidden recapture) by destination exposure in
+  the capturer's own observation: Q x minor 2.5% (ex 0) -> 30% (ex 8+), Q x pawn
+  -> 27% with E[net] -0.65 (a losing grab on average), R x minor -> 56%, B/N x
+  minor -> 63-66% (even trades the sampled worlds may show as +3). Implemented
+  as a per-move penalty (v13tree bot/capture_risk.py, configs.capture_risk 0.6
+  = P x capturer value x 0.8 x 0.6); A/B "crisk" running (both sides v13tree).
+- Harness pitfalls: (1) a git worktree lacks the untracked third_party/stockfish
+  binary -> the bot silently prints "eval: handcrafted (stockfish not found)";
+  check the banner of every worktree build (tm4 was relaunched because of this).
+  (2) Laptop sleep mid-game -> the side to move forfeits on time at resume;
+  games with reason "Time forfeit" and < 40 plies are excluded (abstats.py).
+  (3) Editing bot/ or boardeval/ in a tree with a running A/B contaminates the
+  games started after the edit (each game spawns fresh processes) - develop in
+  a worktree while matches run.
+
+## Dec 4 — belief calibration BY |S| (calib2.py, 60 games, 2310 positions, live pipeline)
+Hypothesis "T=1 at small |S|" is WRONG. Mean log P(true world), uniform vs T:
+    |S| 2-4:   unif -0.93 | T=1 -1.25 | T=2 -0.91 | T=3 -0.83   (mass on truth 0.55 at every T)
+    |S| 5-8:   unif -1.86 | T=1 -1.61 | T=3 -1.24
+    |S| 9-32:  unif -2.82 | T=1 -2.92 | T=3 -2.11
+    |S| >= 33: T=3 best by 0.3-1.0 nats; T=1 at or below uniform.
+T=3 is right everywhere (T=5 was worse overall earlier). At |S| <= 8 the capmark
+model barely beats uniform (truth gets 55% / 48%): the Sausage loss (qxuc7rqn
+ply 15, |S|=4, truth = white queen on e2 after ...Nxe4, 39% mass, Qe4 was the
+EV move under that belief and lost the queen) is a MODEL limit. Handoff to P1:
+small-|S| positions are where a move-plausibility signal ("Qe2 attacks the
+knight") would pay most; the opponent-view kernel plausibility prior adds
+nothing there (full -0.83 vs raw -0.83). Planner side: nothing to tune; the
+gamble was rational given the numbers it was handed.
+
+## Dec 4 — time manager v4 REJECTED at 180+2 (0-3-1); kernel13 vs v8 bisect started
+tm4 (horizon = max(12, 50 - moves played), ~5.2 s flat) vs the /16 + 7.5 s cap
+manager, real 180+2 clock, both SF hybrid: cand 0-3-1. Final clocks were nearly
+EQUAL in every game (57/54, 32/33, 10/14 s): a flat 5.2 s and a 7.5-s-early /
+~3-s-late schedule integrate to the same total by move 40, so v4 only moved
+depth from the opening to moves that never came, and lost. The v12 arena
+clocks (13-37 s left after 100+ plies) are the intended full spend, not a
+fault; the repetition draws were positional. Time management is NOT a lever.
+kernel13 (= v12 machinery with --stockfish off) vs v8: 2-6 after 8 -> something
+between v8 and v12 hurts even without Stockfish. Bisect vs v8, one knob each:
+belief_temp=1 (k13_T1), breadth=0 (k13_nobreadth), opening_prior=0 +
+plaus_temp=0 (k13_nopriors). Candidates not yet toggleable: K/Q exposure
+terms (compiled constants), threat-aware shortlist, 3-s opening cap.
+
+## Dec 4 — capture risk A/B: 7-3-2 (score 0.667, 12 games, both sides v13tree, piece_exposure 0)
+Poisoned-capture losses (H_recap net) fell 1.75 -> 0.83 pts/game on the cand
+side; pure snipes unchanged within noise (5.9 vs 4.7); the penalty fired at
+>= 100 cp on 4-27 moves per game. First positive evaluator-side A/B since the
+opening prior. Caveat: tested on the v12 machinery; must be re-run on whatever
+base the bisect vs v8 selects before it ships.
+
+## Dec 4 — bisect vs v8, finals (12 games each, 60+1, cand = our tree vs the real v8 worktree)
+    kernel13 (v12 machinery, no SF, T=3)      4-8
+    + belief_temp=1 (everything else v12)     7-5
+    anchor: every post-v8 knob off (incl T=1) 5-7   (toggles cover the diff; no hidden change)
+    sfgate: SF only at |S|<=16 vs kernel-only 6-2-4 (both T=3)
+    SF hybrid + T=1 vs v8                     6-0 after 6 (running)
+    exposure off / breadth off (T=3)          4-5-1 / 5-5 after 10 (noise)
+Reading: the v8->v12 regression is the belief TEMPERATURE. T=3 maximises log
+P(true world) (calibration, every |S|) but the planner does not consume a
+log-loss: it samples 16 worlds and vetoes/averages over them, and a flattened
+posterior spreads the sample over implausible worlds (paranoid vetoes, diluted
+values). T=1 commits to the model's ranking, which is what decisions need. The
+Stockfish per-world value is NOT the problem once the belief is sharp: SF+T=1
+beats v8 outright and SF at small |S| beats the kernel 6-2-4. v13 = v12 with
+belief_temp=1 (+ one-move book; capture risk if crisk_sfT1 confirms).
+Shipping test running: sfT1_vs_v12 (24 games).
+
+## Dec 4 — v13 decision (all W-L-D, 60+1 arena-timing harness)
+    SF hybrid + T=1 vs v8            9-3   (v12 = T=3 scored 7-10 vs v8)
+    SF hybrid + T=2 vs v8            8-4
+    SF hybrid + T=1 vs v12 (T=3)     9-5-1 after 15 of 24 (started 1-3: poisoned captures)
+    T=1 + capture risk vs v12        6-4 after 10
+    capture risk on the T=1 base     5-3 after 8  (7-3-2 on the T=3 base earlier)
+    kernel bisect leftovers: priors off 5-7 (keep priors), endgame terms on 2-8 (keep off),
+    exposure off 6-5-1 / breadth off 6-6 (noise -> keep v12 settings)
+v13 = v12 + belief_temp 1.0 + capture_risk 0.6 + one-move book (1.d4 / 1...c6,
+arena-only). Everything else unchanged (SF hybrid, T.A. shortlist, breadth,
+K/Q exposure, priors, adaptive budget, 7.5 s cap). Shipped toggles stay in
+configs for later bisects: kq_exposure, delta_prune, opening_cap,
+shortlist_threat, sf_max_worlds, piece_exposure (0).
+Final (Dec 4 13:00): SF hybrid + T=1 vs v12 (T=3) 15-8-1 over 24 (0.646); capture
+risk on the T=1 base 8-4; T1+crisk vs v12 8-4. v13 shipped: main 385e60c, ZIP
+SHA 926b961e. Harness note: 60+1 self-play is first-mover heavy (white won 14/17
+in v8-v12) and time-compressed (rounds=1 on most moves); treat 12-game results
+as +-14% and only trust effects that repeat across opponents (v8 AND v12).
+
+## Dec 4 — colour asymmetry (v12 build, 66 arena games at one field): white 70%, black 36%
+Population first-move edge in balanced pairings is 55/45; our self-play 62/38.
+As black we win 1.27 pts/game of material (3.61 as white), hang pieces to VISIBLE
+attackers 1.30/g (0.36 as white), convert 42% (71%) and recover 30% (64%).
+Belief by viewer colour (calib3, 60 games): gain over uniform at T=3 white +1.00
+nats, black +0.81 (mass on truth 0.135 vs 0.111); at T=1 white +0.17, black -0.27.
+The black-view belief is ~20% less informative, not broken (sampler un-flips
+p[MIRROR] correctly). Not enough to explain a 34-point gap -> next: |S| and
+search depth by colour, and the nature of black's hanging pieces (forks vs misses).
+
+## Dec 5 — belief-guided world selection (the black fix)
+Tracker replay of the v12 build's 66 arena games: as black the opening |S| is
+~10x white's (log10 2.73 vs 1.83 over our first 10 moves; one extra unknown
+opponent move all game); 35% of black moves exceed the 1536 score cap (23%
+white) and 34% run capped/truncated. Above the cap score_worlds kept a UNIFORM
+RANDOM 1536 -> the true world was in the planner's set with probability
+1536/|S|. Fix (bot/beliefs.py score_fields + top-k, tracker.dump_fields via
+ft_dump): score EVERY world from the kernel bitboards (numpy, ~0.1 s at 100k)
+and keep the top-1536 by capmark log-prob (+128 random, danger world first).
+Measured on 437 corpus positions with 1536 < |S| <= 20000 (topk.py):
+    |S| 1.5k-4k:  P(truth kept) 0.96 vs random 0.66   (median rank of truth 101)
+    |S| 4k-10k:   0.91 vs 0.26                          (124)
+    |S| 10k-20k:  0.77 vs 0.11                          (221)
+Same for white and black views (0.89 each). Unit test: 98% of belief mass kept
+vs 12% on a 4.4k-world position. A/Bs (12 games each): topk vs random, v13+topk
+vs v8, v13+topk vs the live v12 settings — running (2-1, 4-0, 4-0 early).
+Dec 5 01:50: v13+topk vs v8 FINAL 11-1 (10-1 valid; one laptop-sleep forfeit).
+Progression vs the same v8 tree: v12 settings 7-10 -> T=1 9-3 -> T=1 + capture
+risk + book + top-k 10-1. The isolated topk-vs-random self-play test fires on
+only 0-21 moves per game at 60+1 (|S| collapses fast in self-play), so its
+score (5-3 valid so far) carries little information; the arena at 180+2 with
+23-35% of moves above the cap is the real test.

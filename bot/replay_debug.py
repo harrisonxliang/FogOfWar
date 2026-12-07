@@ -32,16 +32,20 @@ from bot.entry import make_tracker
 
 
 def analyze(replay_path, side_name, targets, budget, method, score_cap,
-            belief='checkpoints/v1/belief.onnx', stockfish='off'):
+            belief='checkpoints/v1/belief.onnx', stockfish='off', seed=0,
+            tracker_budget=1.5):
     replay = json.loads(Path(replay_path).read_text())
     frames = replay['frames']
     side = side_name == 'white'
     overrides = ({'eval_mode': 'stockfish', 'sf_path': stockfish}
                  if stockfish != 'off' else {})
     cfg = for_method(method, **overrides)
-    tracker = make_tracker('exact', side, None, 0, 1.5)
+    from bot.entry import set_endgame_terms, set_piece_exposure
+    set_endgame_terms(cfg.endgame_terms > 0)
+    set_piece_exposure(cfg.piece_exposure)
+    tracker = make_tracker('exact', side, None, 0, tracker_budget)
     weighter = make_weighter(belief, side)
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(seed)
     print(f"replay {replay['id']}: we are {side_name} "
           f"({replay[side_name]}), result {replay['result']} ({replay['reason']})\n")
 
@@ -71,6 +75,15 @@ def _report(tracker, weighter, side, cfg, rng, ply, actual_uci, budget, score_ca
     if weighter is not None and total > 1:
         worlds, log_weights, _ = weighter.score_worlds(worlds, rng,
                                                        max_scored=score_cap)
+        if log_weights is not None and cfg.belief_temp != 1.0:
+            log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
+        if log_weights is not None and cfg.plaus_temp > 0:
+            from bot.entry import add_plausibility
+            log_weights = add_plausibility(log_weights, worlds, side, cfg)
+    if cfg.opening_prior > 0 and len(worlds) > 1:
+        from bot.opening_prior import add_opening_prior
+        base = log_weights if log_weights is not None else np.zeros(len(worlds))
+        log_weights = add_opening_prior(base, worlds, ply, cfg.opening_alpha)
     mass, info = move_risk(worlds, legal, side, log_weights=log_weights,
                            epsilon_veto=cfg.epsilon_veto, max_worlds=10_000,
                            rng=rng)  # full slice: exact mass over scored worlds
@@ -197,6 +210,10 @@ def main():
     parser.add_argument('--belief', default='checkpoints/v1/belief.onnx')
     parser.add_argument('--explain', nargs='*', default=[],
                         help='move ucis to break down per sampled world')
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--tracker-budget', type=float, default=1.5,
+                        help='per-observation tracker time budget (s); small values '
+                             'simulate a slow arena box')
     parser.add_argument('--stockfish', default='off',
                         help="'auto', a binary path, or 'off' (default: the C++ kernel)")
     args = parser.parse_args()
@@ -204,7 +221,8 @@ def main():
     try:
         analyze(args.replay, args.side, set(args.plies), args.budget,
                 args.method, args.score_cap, belief=args.belief,
-                stockfish=args.stockfish)
+                stockfish=args.stockfish, seed=args.seed,
+                tracker_budget=args.tracker_budget)
     finally:
         # Non-daemon engine thread: quit it or the process never exits.
         from bot.sf_search import close_sf

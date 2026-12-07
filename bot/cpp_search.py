@@ -37,6 +37,18 @@ def _get():
     ptr = ctypes.POINTER(ctypes.c_ulonglong)
     lib.ft_eval.restype = ctypes.c_double
     lib.ft_eval.argtypes = [ptr, ctypes.c_int, ctypes.c_int]
+    if hasattr(lib, 'ft_set_endgame'):
+        lib.ft_set_endgame.argtypes = [ctypes.c_int]
+        lib.ft_set_endgame.restype = None
+    if hasattr(lib, 'ft_set_piece_exposure'):
+        lib.ft_set_piece_exposure.argtypes = [ctypes.c_double]
+        lib.ft_set_piece_exposure.restype = None
+    if hasattr(lib, 'ft_set_kq_exposure'):
+        lib.ft_set_kq_exposure.argtypes = [ctypes.c_double]
+        lib.ft_set_kq_exposure.restype = None
+    if hasattr(lib, 'ft_set_delta'):
+        lib.ft_set_delta.argtypes = [ctypes.c_int]
+        lib.ft_set_delta.restype = None
     lib.ft_search.restype = ctypes.c_double
     lib.ft_search.argtypes = [ptr, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                               ctypes.POINTER(ctypes.c_longlong)]

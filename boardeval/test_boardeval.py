@@ -258,20 +258,64 @@ def test_fog_terms_hidden_attacker():
     board.turn = chess.WHITE
     board.castling_rights = 0
     assert terminal_score(board, chess.WHITE) is None
-    assert abs(fog_terms(board, chess.WHITE) - (-48.0)) < 1e-9
+    # Exposure (Dec 3): white sees only a2/b1/b2/h3/h4, so the king's open
+    # rook rays hold 12 unseen squares (a3-a8 incl. the rook, c1-h1) -> -12 each.
+    from boardeval.evaluator import EXPOSURE_CP, PIECE_EXPOSURE_CP
+    # Piece exposure (Dec 4): black's rook on a8 could be hit by white's pawn
+    # from b7, which black does not see -> black pays 1 x rook rate (white +).
+    rook_pexp = PIECE_EXPOSURE_CP[chess.ROOK]
+    assert abs(fog_terms(board, chess.WHITE) - (-48.0 - 12 * EXPOSURE_CP + rook_pexp)) < 1e-9
     assert material_eval(board, chess.WHITE, fog=True) \
         < material_eval(board, chess.WHITE, fog=False)
     # Make the rook visible (adjacent to the king): no HIDDEN attacker left.
     board.remove_piece_at(chess.A8)
     board.set_piece_at(chess.A2, chess.Piece.from_symbol('r'))
     visible_fog = fog_terms(board, chess.WHITE)
-    assert visible_fog > -48.0, 'visible attacker must not pay the hidden penalty'
+    # The a-file is now blocked by a SEEN rook (not counted); the open first
+    # rank still holds 6 unseen squares (c1-h1). No hidden-attacker penalty.
+    # Our king is seen by their rook (-8) and their rook is seen by us (+8).
+    assert abs(visible_fog - (-6 * EXPOSURE_CP)) < 1e-9
+    assert visible_fog > (-48.0 - 12 * EXPOSURE_CP) + 40.0 - 1e-9  # no hidden penalty
     print('ok: fog terms (hidden-attacker penalty toggles with visibility)')
+
+
+def test_piece_exposure_term():
+    # White knight d5 vs a black bishop: the knight sees every knight square
+    # around it, so its exposure is the 12 unseen diagonal squares a hidden
+    # bishop could use (a2 is seen by the king). Black's bishop b8 has 3
+    # unseen knight squares (a6, c6, d7). Defending the knight with a pawn
+    # on c4 blocks one diagonal (10 squares) and applies the defended factor.
+    import boardeval.evaluator as ev
+    board = FowBoard(None)
+    for square, symbol in [(chess.A1, 'K'), (chess.D5, 'N'), (chess.H8, 'k'), (chess.B8, 'b')]:
+        board.set_piece_at(square, chess.Piece.from_symbol(symbol))
+    board.turn = chess.WHITE
+    board.castling_rights = 0
+    saved = ev.PIECE_EXPOSURE_SCALE
+    try:
+        ev.PIECE_EXPOSURE_SCALE = 0.0
+        base = fog_terms(board, chess.WHITE)
+        ev.PIECE_EXPOSURE_SCALE = 1.0
+        n_cp, b_cp = ev.PIECE_EXPOSURE_CP[chess.KNIGHT], ev.PIECE_EXPOSURE_CP[chess.BISHOP]
+        assert abs((fog_terms(board, chess.WHITE) - base) - (-12 * n_cp + 3 * b_cp)) < 1e-9
+        board.set_piece_at(chess.C4, chess.Piece.from_symbol('P'))
+        ev.PIECE_EXPOSURE_SCALE = 0.0
+        base = fog_terms(board, chess.WHITE)
+        ev.PIECE_EXPOSURE_SCALE = 1.0
+        expect = -10 * n_cp * ev.PIECE_EXPOSURE_DEFENDED + 3 * b_cp
+        assert abs((fog_terms(board, chess.WHITE) - base) - expect) < 1e-9
+        # symmetric: black's view is the negation
+        assert abs(fog_terms(board, chess.WHITE) + fog_terms(board, chess.BLACK)) < 1e-9
+    finally:
+        ev.PIECE_EXPOSURE_SCALE = saved
+    print('ok: piece exposure term (unseen attack squares, defended factor, symmetry)')
 
 
 def test_endgame_terms():
     import chess
     from referee import FowBoard
+    import boardeval.evaluator as _ev
+    _ev.ENDGAME_ON = True  # the terms are OFF by default (configs.endgame_terms)
 
     def board(pieces, turn=chess.WHITE):
         b = FowBoard(None)
@@ -292,6 +336,34 @@ def test_endgame_terms():
     assert abs(_endgame_terms(eg, chess.WHITE)
                + _endgame_terms(eg, chess.BLACK)) < 1e-9
     print('ok: endgame terms reward king activity, silent in opening, symmetric')
+    _ev.ENDGAME_ON = False
+
+
+def test_win_prob_aggregate():
+    """wp_scale > 0: risk-averse when ahead, risk-seeking when behind, identical
+    ranking to cp when wp_scale = 0, decided games pinned at 0/1."""
+    import numpy as np
+    from boardeval.decide import aggregate, choose, to_win_prob
+    ahead_safe = [500.0, 500.0]
+    ahead_gamble = [900.0, 100.0]       # same cp mean
+    cp = aggregate([ahead_safe, ahead_gamble], lam=0.0)
+    assert abs(cp[0] - cp[1]) < 1e-9
+    wp = aggregate([ahead_safe, ahead_gamble], lam=0.0, wp_scale=600.0)
+    assert wp[0] > wp[1], 'ahead: the safe line must score higher in win-prob space'
+    behind_safe = [-500.0, -500.0]
+    behind_gamble = [-100.0, -900.0]
+    wp2 = aggregate([behind_safe, behind_gamble], lam=0.0, wp_scale=600.0)
+    assert wp2[1] > wp2[0], 'behind: the gamble must score higher in win-prob space'
+    # certainty-equivalent cp of a sure value is that value
+    assert abs(aggregate([[300.0, 300.0]], lam=0.0, wp_scale=600.0)[0] - 300.0) < 1e-6
+    # decided games
+    u = to_win_prob([-100000.0, 0.0, 100000.0], 600.0)
+    assert u[0] == 0.0 and abs(u[1] - 0.5) < 1e-12 and u[2] == 1.0
+    # a sampled king loss costs lam of a game in both spaces (veto still raw)
+    move, diag = choose(['a', 'b'], [[200.0, 200.0], [600.0, -100000.0]],
+                        lam=0.2, veto_threshold=0.9, wp_scale=600.0)
+    assert move == 'a'
+    print('ok: win-probability aggregate (conversion when ahead, gamble when behind)')
 
 
 if __name__ == '__main__':
@@ -309,5 +381,7 @@ if __name__ == '__main__':
     test_terminal_precedence_and_tanh()
     test_eval_mirror_symmetry()
     test_fog_terms_hidden_attacker()
+    test_piece_exposure_term()
     test_endgame_terms()
+    test_win_prob_aggregate()
     print('all boardeval tests passed')
