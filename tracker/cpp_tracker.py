@@ -68,6 +68,8 @@ def load():
     lib.ft_rebuild.argtypes = [vp, dbl, ll]
     lib.ft_set_single.argtypes = [vp, ctypes.POINTER(ctypes.c_ulonglong)]
     lib.ft_stats.argtypes = [vp, ctypes.POINTER(ctypes.c_longlong)]
+    if hasattr(lib, 'ft_set_prior'):  # older builds lack it: capping stays uniform
+        lib.ft_set_prior.argtypes = [vp, ctypes.POINTER(ctypes.c_double), dbl]
     _LIB = lib
     return lib
 
@@ -197,6 +199,22 @@ class CppTracker:
         self.stats['updates'] += 1
         self.stats['sizes'].append(self.size())
         self.stats['times'].append(time.perf_counter() - started)
+
+    def set_prior(self, log_probs, keep_top: float = 0.7) -> bool:
+        """Belief prior for the NEXT update() only: (64, 7) log-probs per
+        original square (col 0 = no enemy piece, 1..6 = enemy P..K). When S
+        overflows the cap, the C++ core keeps the top keep_top*cap worlds by
+        this score plus a uniform sample of the rest, instead of a uniform
+        cut, and a time-truncated expansion reaches likely parents first.
+        Returns False (no-op) when the loaded library predates the hook."""
+        if not hasattr(self.lib, 'ft_set_prior'):
+            return False
+        import numpy as np
+        table = np.ascontiguousarray(log_probs, dtype=np.float64).reshape(64 * 7)
+        self.lib.ft_set_prior(self.handle,
+                              table.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                              float(keep_top))
+        return True
 
     def legal_moves(self):
         return self.obs.legal_moves()
