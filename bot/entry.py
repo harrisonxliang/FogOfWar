@@ -232,6 +232,7 @@ def main():
         if not legal:
             return  # nothing to play; the referee will adjudicate
         worlds = tracker.worlds()
+        all_worlds = worlds
         log_weights, belief_info = None, {}
         if weighter is not None and len(worlds) > 1:
             try:
@@ -310,6 +311,17 @@ def main():
                     print('[bot] crisk ' + ' '.join(big), file=sys.stderr, flush=True)
             except Exception as error:
                 print(f'[bot] capture risk failed ({error})', file=sys.stderr, flush=True)
+        # Security penalty (bot/security.py): expected net material loss of the
+        # moved piece on its destination, uniform over the tracker's world set.
+        ply_now = 2 * our_move_count + (0 if side else 1)
+        if cfg.sec_pen > 0 and len(all_worlds) > 1 and ply_now >= cfg.sec_min_ply:
+            sec_started = time.monotonic()
+            try:
+                from bot.security import add_security_penalty
+                extra = add_security_penalty(extra, all_worlds, legal, side, cfg, rng)
+            except Exception as error:  # fail open: never cost the move
+                print(f'[bot] security penalty failed ({error})', file=sys.stderr, flush=True)
+            budget = max(0.1, budget - (time.monotonic() - sec_started))
         # One-move opening book (Dec 4, corpus): every 1900+ bot opens 1.d4;
         # as black 1...c6 scores 72% vs e4 / 56% vs d4 for 1800+ players while
         # our 1...Nf6 went 25% / 36% in arena v12 (black 5-11-2). Arena-only.
