@@ -18,21 +18,26 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from value.model import GAP_ZERO, build
+from value.model import GAP_ZERO, build, rating_bucket
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYS = ('cur', 'last', 'age', 'inv', 'ply', 'to_move')
 
 
 @torch.no_grad()
-def scores(model, z, prefix, device, batch=8192):
+def scores(model, z, prefix, device, batch=8192, own=1700.0, opp=2100.0):
     n = len(z[f'{prefix}_cur'])
     out, aux_out = [], []
     for s in range(0, n, batch):
         x = [torch.from_numpy(z[f'{prefix}_{k}'][s:s + batch].astype(np.int64)).to(device) for k in KEYS]
-        gap = torch.full((x[0].shape[0],), GAP_ZERO, dtype=torch.long, device=device)
+        nb = x[0].shape[0]
+        gap = torch.full((nb,), GAP_ZERO, dtype=torch.long, device=device)
+        extra = []
+        if getattr(model.cfg, 'use_ratings', False):
+            extra = [torch.full((nb,), int(rating_bucket(np.float32(own))), dtype=torch.long, device=device),
+                     torch.full((nb,), int(rating_bucket(np.float32(opp))), dtype=torch.long, device=device)]
         with torch.autocast('cuda', dtype=torch.bfloat16, enabled=device.type == 'cuda'):
-            logits, aux = model.forward_all(*x, gap)
+            logits, aux = model.forward_all(*x, gap, *extra)
         p = torch.softmax(logits.float(), -1)
         out.append((p[:, 0] + 0.5 * p[:, 1]).cpu().numpy())
         if aux is not None:
@@ -86,6 +91,17 @@ def main():
         name = Path(run).name
         rows.append((f'{name}: fair (avg over {nw} belief boards)',) + evaluate([int(np.argmax(s)) for s in fair_by_pos], sf_by_pos) + (auc_within(fair_by_pos, sf_by_pos),))
         rows.append((f'{name}: true resulting view (privileged)',) + evaluate([int(np.argmax(s)) for s in true_by_pos], sf_by_pos) + (auc_within(true_by_pos, sf_by_pos),))
+        if aux_fair is not None and aux_fair.shape[1] >= 8:
+            # v2 objective head: predicted obj after our move (opponent to move) = -(pawns the
+            # opponent can win with best capture play); higher = safer. Averaged over boards.
+            ob = aux_fair[:, 5]
+            o_by_pos = [ob[off[i] * nw:off[i + 1] * nw].reshape(nm[i], nw).mean(1) for i in range(len(nm))]
+            rows.append((f'{name}: objective danger head only (fair)',) + evaluate([int(np.argmax(s)) for s in o_by_pos], sf_by_pos) + (auc_within(o_by_pos, sf_by_pos),))
+            comb = [o + 3.0 * f for o, f in zip(o_by_pos, fair_by_pos)]
+            rows.append((f'{name}: objective head + value (fair)',) + evaluate([int(np.argmax(s)) for s in comb], sf_by_pos) + (auc_within(comb, sf_by_pos),))
+            sc_eq, _ = scores(model, z, 'fair', device, own=1700.0, opp=1700.0)
+            eq_by_pos = [sc_eq[off[i] * nw:off[i + 1] * nw].reshape(nm[i], nw).mean(1) for i in range(len(nm))]
+            rows.append((f'{name}: value queried vs equal 1700 (fair)',) + evaluate([int(np.argmax(s)) for s in eq_by_pos], sf_by_pos) + (auc_within(eq_by_pos, sf_by_pos),))
         if aux_fair is not None:
             # danger head alone: rank by -(P(net loss >= 2 within 2 moves)), averaged over boards
             dz = 1 / (1 + np.exp(-aux_fair[:, 3]))
