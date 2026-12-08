@@ -249,11 +249,15 @@ class PlannerConfig:
     #    variate's qsearch values with win_cap / terminal_value like decide.aggregate clips V. Without it B_full
     #    carries unclipped +100k king-capture worlds (40 mate worlds at 5% mass = +5000 cp added to every column
     #    of the capture; 3 of the 13 reproduced poisoned queen captures, incl. the two game-losing ones). 0 = off.
-    #    Also puts B_full under the sampler's epsilon-mixed measure (B_sample already is). Offline acceptance
+    #    Offline acceptance
     #    (poison/clip_acceptance.md, 48 positions x 2 seeds): the +-2000-6000 cp artefact is gone (5vmxa8kd
     #    f6f1 +2011 -> -1005), every big king trap kept, two more played, one 2% gamble that happened to win
     #    dropped; fires on 1.6% of decisions so self-play cannot judge it -> arena.
     breadth_clip: float = 0.0
+    # B_full under the sampler's epsilon-mixed measure (B_sample already is). Split out of breadth_clip Dec 8
+    #    evening: the first bclip A/B (clip + this, 60+1) went 2-9-1 and 7-4-1, and the offline acceptance covered
+    #    the clip alone; the measure change touches every decision, the clip 1.6%. 0 = pure softmax (v17).
+    breadth_mixed: float = 0.0
 
 
 METHODS = {
