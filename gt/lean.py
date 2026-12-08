@@ -5,7 +5,9 @@ attitude to risk.
 Each move:
   1. possible boards: the exact tracker's consistent set; draw --roots boards, half
      weighted by the belief model, half uniform over the whole set (guards the
-     belief model's blind spots); duplicates merged into weights
+     belief model's blind spots); once that set has been capped (the true board may
+     have been dropped), --relax of the boards come from the relaxed tracker, which
+     never excludes the truth; duplicates merged into weights
   2. for every legal move, on every board: the position after our move with the
      opponent to move, scored by the C++ capture search + evaluation and converted
      to win probability (our king capturable = 0, their king captured = 1)
@@ -89,11 +91,45 @@ def choose(roots, weights, me, legal, q, repeat_draws):
     return best, table
 
 
+def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_share, rng, score_cap=1536):
+    """Possible boards to evaluate, merged into (boards, weights).
+    From the exact tracker's set: belief-weighted and uniform draws. Once that set has
+    ever been capped or truncated (the true board may be gone), a relax_share of the
+    boards is drawn from the relaxed tracker instead, which always allows the truth."""
+    from bot.breadth import mixture_boards
+    from referee import FowBoard
+    allw = tracker.worlds()
+    worlds, lw = allw, None
+    if weighter is not None and len(allw) > 1:
+        try:
+            worlds, lw, _ = weighter.score_worlds(allw, rng, max_scored=score_cap)
+        except Exception as error:      # noqa: BLE001
+            print(f'[lean] scoring failed ({error})', file=sys.stderr, flush=True)
+            worlds, lw = allw, None
+    n_rel = int(round(relax_share * n_roots)) if (relax is not None and not tracker.exact) else 0
+    rel = []
+    if n_rel:
+        template = FowBoard(allw[0].fen()); template.turn = side
+        rel = relax.sample(n_rel, rng, template, obs)
+    n_ex = n_roots - len(rel)
+    draws = mixture_boards(worlds, lw, allw, n_ex, uniform, rng) if len(allw) > 1 else [allw[0]] * max(1, n_ex)
+    cnt = {}
+    for b in list(draws) + rel:
+        cnt.setdefault(b.board_fen(), [b, 0])[1] += 1
+    roots, ws = [], []
+    for b, c in cnt.values():
+        x = FowBoard(b.fen()); x.turn = side
+        roots.append(x); ws.append(c)
+    return roots, ws, {'relaxed': len(rel)}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--risk', type=float, default=1.0, help='CVaR share q in (0, 1]; 1 = risk-neutral')
     ap.add_argument('--roots', type=int, default=256, help='boards drawn per move')
     ap.add_argument('--uniform', type=float, default=0.5, help='share of boards drawn uniformly')
+    ap.add_argument('--relax', type=float, default=0.25,
+                    help='share of boards from the relaxed tracker once the exact set was capped (0 = off)')
     ap.add_argument('--belief', default=str(ROOT / 'belief/B_capmark_int8.onnx'))
     ap.add_argument('--score-cap', type=int, default=1536)
     ap.add_argument('--seed', type=int, default=0)
@@ -108,7 +144,9 @@ def main():
     from bot.breadth import mixture_boards
     from referee import FowBoard
     import gt.solver  # noqa: F401  (load the C++ kernel during init)
+    from gt.relax_tracker import RelaxStream
     tracker = CppTracker(side, cap=100_000, seed=args.seed, time_budget=1.5)
+    relax = RelaxStream(side) if args.relax > 0 else None
     weighter = make_weighter(args.belief, side)
     weighter.topk, weighter.topk_random = True, 128
     rng = np.random.default_rng(args.seed)
@@ -121,6 +159,8 @@ def main():
         if len(line) == 64 and set(line) <= OBS_CHARS:
             last_obs = line
             tracker.update(line)
+            if relax is not None:
+                relax.update(line)
             try:
                 weighter.observe(line)
             except Exception as error:      # noqa: BLE001  fail open
@@ -136,35 +176,21 @@ def main():
         if not legal:
             return
         n_roots = args.roots if remaining > 30 else max(16, args.roots // 4)
-        allw = tracker.worlds()
-        worlds, lw = allw, None
-        if weighter is not None and len(allw) > 1:
-            try:
-                worlds, lw, _ = weighter.score_worlds(allw, rng, max_scored=args.score_cap)
-            except Exception as error:      # noqa: BLE001
-                print(f'[lean] scoring failed ({error})', file=sys.stderr, flush=True)
-                worlds, lw = allw, None
-        draws = mixture_boards(worlds, lw, allw, n_roots, args.uniform, rng) if len(allw) > 1 else [allw[0]]
-        cnt = {}
-        for b in draws:
-            cnt.setdefault(b.board_fen(), [b, 0])[1] += 1
-        roots, ws = [], []
-        for b, c in cnt.values():
-            x = FowBoard(b.fen())
-            x.turn = side
-            roots.append(x)
-            ws.append(c)
+        roots, ws, info = make_roots(tracker, weighter, relax, side, last_obs, n_roots, args.uniform,
+                                     args.relax, rng, args.score_cap)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
         if move is None:
             move = legal[0]
         seen[(last_obs, move.uci())] = seen.get((last_obs, move.uci()), 0) + 1
         tracker.record_move(move)
+        if relax is not None:
+            relax.record_move(move)
         if weighter is not None:
             weighter.record_move(move.uci())
         print('move ' + move.uci(), flush=True)
         print('[lean-json] ' + json.dumps({'move': move.uci(), 'roots': len(roots), 'S': tracker.size(),
-                                           'secs': round(time.monotonic() - t0, 2), 'table': table}),
+                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'table': table}),
               file=sys.stderr, flush=True)
 
 

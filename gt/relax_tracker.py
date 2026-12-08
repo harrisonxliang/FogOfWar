@@ -212,3 +212,83 @@ class RelaxTracker:
 
     def possible_squares(self):
         return set().union(*(tok[1] for tok in self.tokens)) if self.tokens else set()
+
+
+class RelaxStream(RelaxTracker):
+    """RelaxTracker driven like the exact tracker: update(obs) for every observation the
+    referee sends (one per ply), record_move(move) after each of our moves."""
+
+    def __init__(self, side: bool):
+        super().__init__(side)
+        self.n_obs, self.pending, self.last_our_move = 0, None, None
+
+    def record_move(self, move: chess.Move):
+        self.pending = move
+
+    def update(self, obs: str):
+        if self.n_obs == 0:
+            self.observe(obs); self.n_obs = 1
+            return
+        prev = self.prev_obs
+        if self.pending is not None:                       # this view follows our move
+            mv, to = self.pending, self.pending.to_square
+            mover = prev[mv.from_square].lower()
+            if prev[to] not in '?-' and prev[to].isupper() != self.side:
+                self.we_captured(to, prev[to].lower())
+            elif mover == 'p' and (mv.from_square & 7) != (to & 7) and prev[to] == '-':
+                self.we_captured(to - 8 if self.side else to + 8, 'p')
+            self.last_our_move, self.pending = mv, None
+        else:                                              # this view follows their move
+            ours_prev = {s for s, c in enumerate(prev) if c not in '?-' and c.isupper() == self.side}
+            ours_now = {s for s, c in enumerate(obs) if c not in '?-' and c.isupper() == self.side}
+            gone = ours_prev - ours_now
+            if gone:
+                x = gone.pop(); ep = None
+                lm = self.last_our_move
+                if (lm is not None and x == lm.to_square and prev[x].lower() == 'p'
+                        and abs(lm.to_square - lm.from_square) == 16):
+                    ep = x - 8 if self.side else x + 8
+                self.opponent_moved(captured_at=x, ep_land=ep)
+            else:
+                self.opponent_moved()
+        self.observe(obs)
+        self.n_obs += 1
+
+    def sample(self, n, rng, template, obs, tries=40):
+        """Up to n full boards: our pieces and rights from `template` (a board with our
+        side to move), opponent pieces drawn from the tokens, kept only if they give
+        exactly the current observation and their king is not capturable by us."""
+        from referee import observation, FowBoard
+        out = []
+        toks = sorted(self.tokens, key=lambda t: len(t[1]))
+        for _ in range(n * tries):
+            if len(out) >= n:
+                break
+            b = FowBoard(template.fen())
+            for sq, pc in list(b.piece_map().items()):
+                if pc.color == self.opp:
+                    b.remove_piece_at(sq)
+            used = set(b.piece_map())
+            ok = True
+            for types, squares in toks:
+                cand = [s for s in squares if s not in used]
+                if not cand:
+                    ok = False; break
+                s = cand[rng.integers(len(cand))]
+                tt = [t for t in types if not (t == 'p' and (s >> 3) in (0, 7))]
+                if not tt:
+                    ok = False; break
+                t = sorted(tt)[rng.integers(len(tt))]
+                b.set_piece_at(s, chess.Piece.from_symbol(t.upper() if self.opp else t))
+                used.add(s)
+            if not ok or b.king(self.opp) is None:
+                continue
+            b.turn = self.side
+            b.castling_rights &= b.occupied_co[self.side] | chess.BB_EMPTY
+            b.ep_square = None
+            if b.is_attacked_by(self.side, b.king(self.opp)):
+                continue
+            if observation(b, self.side) != obs:
+                continue
+            out.append(b)
+        return out
