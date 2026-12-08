@@ -299,6 +299,64 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
     return move
 
 
+def verify_finalists(worlds, log_weights, final_rank, incumbent, bp, penalties,
+                     side, cfg, searcher, rng, vdeadline, now):
+    """v17: re-search the finalists on many shared belief-weighted boards.
+    Returns {'move', 'boards', 'finalists', 'means', 'changed'} or None."""
+    inc = next((mv for mv in final_rank if mv.uci() == incumbent), None)
+    if inc is None:
+        inc = chess.Move.from_uci(incumbent)
+    fin = [inc] + [mv for mv in final_rank if mv != inc][:max(0, int(cfg.verify_k) - 1)]
+    if bp is not None and getattr(bp, 'b_clip', None) is not None:
+        vals = np.where(np.isfinite(bp.b_clip), bp.b_clip, -np.inf)
+        if np.isfinite(vals).any():
+            safest = bp.moves[int(np.argmax(vals))]
+            if safest not in fin:
+                fin.append(safest)
+    if len(fin) < 2:
+        return None
+    if log_weights is not None:
+        lw = np.asarray(log_weights, dtype=np.float64)
+        p = np.exp(lw - lw.max())
+        p /= p.sum()
+    else:
+        p = None
+    draws = rng.choice(len(worlds), int(cfg.verify_draws), p=p)
+    uniq, cnt = np.unique(draws, return_counts=True)
+    rows, wts = [], []
+    for oi in np.argsort(-cnt, kind='stable'):
+        if now() >= vdeadline:
+            break
+        board = worlds[int(uniq[oi])]
+        row = []
+        for mv in fin:
+            if now() >= vdeadline:
+                row = None
+                break
+            if board.is_pseudo_legal(mv):
+                x2 = board.copy(stack=False)
+                x2.push(mv)
+                row.append(float(np.clip(searcher(x2, side, int(cfg.verify_depth)), -3000.0, 3000.0)))
+            else:
+                row.append(np.nan)
+        if row is None:
+            break
+        rows.append(row)
+        wts.append(float(cnt[oi]))
+    if not rows:
+        return None
+    M = np.asarray(rows, dtype=np.float64)
+    ok = ~np.isnan(M).any(axis=1)
+    if ok.sum() < int(cfg.verify_min):
+        return None
+    w = np.asarray(wts)[ok]
+    w /= w.sum()
+    means = w @ M[ok] - np.array([penalties.get(mv, 0.0) for mv in fin])
+    best = fin[int(np.argmax(means))].uci()
+    return {'move': best, 'boards': int(ok.sum()), 'finalists': [mv.uci() for mv in fin],
+            'means': [round(float(x)) for x in means], 'changed': best != incumbent}
+
+
 def wp_scale_for(base, ply):
     """Phase-aware cp-per-logit scale (CORPUS fit, configs.wp_scale): the
     same material lead decides more of the game as it goes on."""
@@ -314,7 +372,8 @@ def wp_scale_for(base, ply):
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
               predictor=None, state=None, danger_index=None,
               eval_config=None, belief_source=None, now=time.monotonic,
-              log_weights=None, extra_penalties=None, ply=0, all_worlds=None):
+              log_weights=None, extra_penalties=None, ply=0, all_worlds=None,
+              verify_extra=0.0):
     """Run one turn. Returns (uci, diagnostics). Never raises for lack of time.
 
     worlds: candidate world boards (the tracker's scored slice, or the stub's
@@ -579,6 +638,16 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                       for name, mv in (slots or {}).items()} if slots else None,
         })
 
+    final_rank = None
+    if last_round is not None:
+        try:
+            from boardeval.decide import aggregate as _aggregate
+            _a = _aggregate(np.asarray(last_round[1]), last_round[2], cfg.lam,
+                            wp_scale=wp_scale_eff)
+            final_rank = [last_round[0][int(i)] for i in np.argsort(-_a)]
+        except Exception:
+            final_rank = None
+
     # Iterative deepening on the leaders: top-5 at d5, then top-3 at d6, then
     # top-2 at d7 (cfg.deep_schedule), re-ranking between stages. Same
     # incumbent rules: only a COMPLETED stage replaces the move, so a timeout
@@ -677,6 +746,20 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                    'm': len(deep), 'move': move,
                                    'vetoed': choice_diag['vetoed']})
             ranked = rank_by_choose_aggregate(deep, deep_values, stage_w)
+        if ranked:
+            final_rank = list(ranked) + [mv for mv in (final_rank or []) if mv not in ranked]
+
+    if (getattr(cfg, 'verify', 0.0) > 0 and verify_extra > 0 and searcher is not None
+            and len(worlds) > 1 and final_rank):
+        try:
+            verdict = verify_finalists(worlds, log_weights, final_rank, incumbent, bp,
+                                       penalties, side, cfg, searcher, rng,
+                                       deadline + verify_extra, now)
+            if verdict is not None:
+                incumbent = verdict['move']
+                diag['verify'] = verdict
+        except Exception:
+            pass  # fail-open: v14's move stands
 
     diag['sf'] = searcher.stats() if hasattr(searcher, 'stats') else None
     return incumbent, diag

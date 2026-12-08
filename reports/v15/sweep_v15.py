@@ -39,7 +39,9 @@ OUT = os.environ.get('OUT', 'sweep_v15.jsonl')
 def arms(cfg):
     v = lambda **k: dataclasses.replace(cfg, v15=1.0, **k)
     table = {'v14': cfg, 'v15_mix': v(v15_risk=0.0), 'v15_r1': v(v15_risk=1.0), 'v15_r2': v(v15_risk=2.0),
-             'v16': dataclasses.replace(cfg, safety_first=1.0)}
+             'v16': dataclasses.replace(cfg, safety_first=1.0),
+             'v17': dataclasses.replace(cfg, verify=1.0),
+             'v14t': dataclasses.replace(cfg, verify_mult=1.75)}   # v14 given v17's extra time
     # a trailing digit is a repeat of the same arm (separate run, same seed): v14_2, v16_2
     return tuple((a, table[a.rsplit('_', 1)[0] if a.rsplit('_', 1)[-1].isdigit() else a]) for a in ARMS)
 
@@ -72,10 +74,15 @@ def run_game(path):
             crisk = capture_risk_penalties(obs, me, legal, worlds, cfg.capture_risk) if cfg.capture_risk > 0 else {}
             out = {'game': d['id'], 'ply': p + 1, 'played': played, 'budget': bud, 'S': tr.size()}
             for name, c in arms(cfg):
-                ch, dg = plan_move(worlds, legal, me, c, bud, np.random.default_rng(seed),
+                base_name = name.rsplit('_', 1)[0] if name.rsplit('_', 1)[-1].isdigit() else name
+                b_arm = bud * c.verify_mult if base_name == 'v14t' else bud
+                vx = (c.verify_mult - 1.0) * bud if c.verify > 0 else 0.0
+                ch, dg = plan_move(worlds, legal, me, c, b_arm, np.random.default_rng(seed),
                                    danger_index=0 if tr.danger() else None, log_weights=lw,
-                                   extra_penalties=dict(crisk), ply=p, all_worlds=allw)
+                                   extra_penalties=dict(crisk), ply=p, all_worlds=allw,
+                                   verify_extra=vx)
                 out[name] = ch
+                out[name + '_verify'] = dg.get('verify')
                 out[name + '_breadth'] = dg.get('breadth')
                 out[name + '_rounds'] = dg.get('completed_rounds')
                 out[name + '_safety'] = dg.get('safety')

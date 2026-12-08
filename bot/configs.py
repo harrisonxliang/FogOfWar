@@ -113,6 +113,20 @@ class PlannerConfig:
     # Runs the v15 board pass; its risk penalty applies only when v15 > 0.
     safety_first: float = 0.0
     safety_margin: float = 150.0
+    # Finalist verification (v17, Dec 8): after the deep stages, the incumbent,
+    # the next verify_k-1 ranked moves and the 256-board capture check's safest
+    # move are re-searched (Stockfish, verify_depth) on the SAME boards: up to
+    # verify_draws belief-weighted draws, deduplicated, heaviest first, weighted
+    # by draw count; values clipped +-3000; choose the best weighted mean minus
+    # penalties. Needs >= verify_min complete boards, else v14's move stands.
+    # Extra time = (verify_mult - 1) x budget, capped at remaining/20 by the
+    # entry point (reports/v15/deep_check.py: 200 boards flip 70% of real mistakes).
+    verify: float = 0.0
+    verify_k: int = 2
+    verify_draws: int = 200
+    verify_depth: int = 5
+    verify_min: int = 12
+    verify_mult: float = 1.75
     # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
