@@ -1013,3 +1013,50 @@ the stderr marker was added; see version_updates/v16.md for the final SHA.
 Final v16 ZIP (with the startup marker '[bot] cfg: tracker_prior=1.0 keep_top=0.7 tracker_park=100000 win_cap=1500'): SHA ef62143137678fa4b28fc88c44e98541e0bcf753c89400abd453389950cd3b6a.
 Correction: two config comments tidied after that build (no behaviour change); the FINAL v16 ZIP SHA is 8042c222fe2d78926c48b61b7acc51745cefc27aa873bf9dabb7234f4dc2bf94.
 Packaging audit: belief/download.py and belief/filter_strong.py (Harrison's corpus tooling, not imported by the bot) carry the private arena base URL and had shipped in every ZIP since the belief package was staged; make_submission.py now skips them. FINAL v16 ZIP SHA 2152ae7b12e87f1353f5b5ac71b1ba0ac990f7e5fa09b604006e3fd37dbfd107.
+
+Dec 7 night — "are you sure the v15 drop is noise?" (user). Two more tests.
+(1) Arena numbers with proper errors (ourgames_dec7b.json, lb_dec7b.json): performance rating v14
+before v15 1655 +- 45 (62 g), v15 1482 +- 69 (26 g), v14 after the revert 1391 +- 155 (9 g).
+v14-before minus v15 = +173 +- 83 Elo (2.1 SE): as a number the gap is real-ish, not nothing.
+But v15 minus v14-after = +91 +- 170 (0.5 SE): in the same window the old build did no better.
+The actual-minus-expected comparison (+3.4 SE) is inflated by rating lag: v14-before played while
+our rating climbed 1459 -> 1555, so its expectation was understated for 60 games. Common
+opponents: only 4 (8 games), diff -0.125/game, uninformative; 18 of v15's 26 games were against
+opponents v14 never met (avg 1587). v15 as black vs 1500+: 0/6, but those six averaged ~1740
+(duck 2057, In Pawn Sight 1791, Magnus 1735, TUM 1705, ResBot 1617, smusebots 1530); P(0/6) at
+the Elo-expected 0.25 is 0.18. Self-play prior on vs off pooled 21-24-1 (0.467) has the same
+sign, weakly. Verdict from the arena alone: a real regression up to ~100 Elo is neither shown
+nor excluded at 26 + 9 games.
+(2) Decision-level test (scratchpad prior_decisions.py): two trackers in lock-step on 16 of our
+v14/v15 arena games, prior OFF vs ON (keep_top 0.7, no parking), one shared weighter; at every
+move of ours with |S| >= 5000 where the two world sets differ (60 of 108 prior-active moves), the
+full v16 planner (Stockfish hybrid, same seed, 2.5 s) ran on each set and both chosen moves were
+judged on the TRUE board by Stockfish (0.6 s; king capture / king loss scored +-10000). The prior
+changed the decision on 29 of 60 (48%). Judge, on minus off, clipped +-1500: mean +22 cp, median
++10; on better by >100 cp 3 times, off better by >100 cp 0 times, 26 within 100; no immediate king
+loss or king capture on either side; truth in S 33/60 -> 59/60; rounds completed 1.35 -> 1.40.
+Against the move actually played: off +1, on +13. By colour: white 16 positions (7 changed, -4 cp),
+black 44 (22 changed, +31 cp).
+Conclusion: where the prior fires, it changes about half the decisions and those changes are
+neutral to slightly better on the true board, never clearly worse. The v15 code is not the cause
+of the arena gap; the gap is the field + pairing change (v14-after 1-7-1) and 26-game noise. A
+sub-100-Elo real effect of SOMETHING in v15 cannot be excluded from arena data, but no channel
+for it has survived four tests (snipe exposure, sniper mass, truth retention, decision quality).
+
+Dec 7-8 night — five-lane improvement sweep (scratchpad/lanes/lane_A..E.md), parent verification.
+Verified by independent recount: Lane D clock profile (3453 moves: 2.2/7.0/6.9/6.5/6.1/5.0 s per
+move by ply decade, 39% of moves at the 7.5 s cap, end clock mean 68 / median 55 s) - exact match.
+Lane C book table: 59 entries, k=2..10, first node 1...c5 edge +0.046 over the B1 node mean, n=1420,
+9 players; corpus lines c5 0.685 / c6 0.638 / d5 0.587 raw score among 1800+ movers. Lane E win-cap
+saturation reproduced with decide.aggregate (lam 0.2): at win_cap 1500 'quiet +1800 everywhere'
+1560 = 'king capture in 9/16 worlds' 1560 < 'progress +2200' 1640; at win_cap 4000 the order is
+1800 / 2790 / 2200 and the fd1n9pis shape still loses (-85); terminal-only clip (>= 50000 -> 2500)
+gives 1800 / 2115 / 2200, fd1n9pis -160. Lanes A and E, same calibration file (recapcal.jsonl, 458
+N/B/R/Q captures of ours in 97 games): realised hidden-recapture rate by the bot's OWN belief mass
+that the landing square is attacked: < 10% mass -> 6% (n=196); 10-30% -> 57% (35); 30-50% -> 65%;
+50-70% -> 60%; 70-90% -> 74%; >= 90% -> 65-77% (167). The live capture_risk proxy averages 68-106
+cp in EVERY bucket: it carries no information about realised risk; the belief does, and under-states
+small-but-nonzero danger (said 10-30%, happened 57%). Queen captures 110: 33 poisoned (hidden
+recapture, net <= -2); exact-mass penalty >= 150 cp catches 25/33 and taxes 11/77 clean, the
+live proxy catches 0/33. This is the single best-supported finding of the sweep (two lanes, one
+file, recounted).
