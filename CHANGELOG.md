@@ -87,6 +87,9 @@ or differential suites.
 
 | Dec 8 | v18 cand | Choice | Poisoned-capture autopsy (34 queen + 11 rook positions replayed twice at the arena budget, scratchpad poison/report.md): 9 were correct FoW king traps, 12 no longer happen on v17, 6 reproduce. Engine is never the failing link. Dominant mechanism in the game-losing cases: the breadth control variate's B_full carries UNCLIPPED +100k king-capture worlds (40 mate worlds at 5% mass = +5000 cp added to every sampled column of the capture), bypassing win_cap/terminal_value. Fix built: breadth_clip knob clips B_full/B_sample like decide.aggregate (bot/breadth.py clip_breadth); offline replay acceptance + A/B pending. Also seen: 3 positions decided by the 3-world fallback after zero completed rounds (round admission territory) | POS + TEST 3 | (this commit) |
 
+| Dec 8 | - | Search/Time | 180+2 A/Bs vs v17 defaults (12 games each): round_admission 1 alone 4-7-1; + tm_profile front 4-8; + tm_profile endgame 6-6 (pooled 14-21-1) -> round admission and both clock profiles stay OFF (reserving the whole deep schedule starves the widening rounds; a first-stage-only reserve is the untested variant) | AB | (this commit) |
+| Dec 8 | v18 cand | Belief | score_cap 4096 at 180+2: 8-3-1 (0.708; median win 99 plies vs loss 75). Confirmation run of 12 queued (sc4096_180b); ships in v18 if the pool stays above 0.58 | AB | (this commit) |
+
 ## v14 release note (Dec 5 build, ZIP SHA-256 199991c7869ed3c6a77f98386bf109b36597a600669b47ad49ed4cd5dc6374be)
 
 Base: v12 (arena label v11: Stockfish-19 per-world hybrid, exact C++ tracker, capmark belief, threat-aware shortlist, breadth control variate, opening + plausibility priors, adaptive engine budget, 7.5 s move cap). Four changes:
