@@ -83,6 +83,8 @@ or differential suites.
 | Dec 8 | - | Choice | Conversion mode A/B 6-5-1 then 6-6 (12-11-1 pooled) -> neutral, stays off. Two belief temperatures (T_w 2) 5-7 -> off. Exact recapture risk 4-8: it fires >= 100 cp on 83% of turns (median 399 cp) vs 29% / 115 for the table because quiet queen landings are attacked by SOME hidden piece in nearly every consistent world and the per-world search already prices that; captures-only variant (queen_risk 0) 5-7 -> off, needs a redesign that charges only the mass the K-sample misses | AB | (this commit) |
 | Dec 8 | v17 | Packaging | v17 = v16 + keep_top 0.85 + 1...c5 + audit line + rep_win_tax + terminal_value 2500; everything else behind knobs, off | AB + REPLAY | (this commit) |
 
+| Dec 8 | v18 cand | Search | Stockfish per-pair fast path (bot/sf_search.py; knob sf_raw, 1 = on): plain-board prep replaces set_fen(fen()) (194 -> 4 us), bitboard memo key replaces board_fen (110 -> 0.2 us), synchronous raw UCI transport replaces the python-chess asyncio thread (-1.5 to -2.4 ms per call under 2-core load). Engine command stream + values IDENTICAL on 320 pairs (bot/bench_pairs.py --compare); +16% pairs per turn uncontended, far more under contention. Needs the Linux dry run + a 180+2 A/B (sf_raw 0 ref) | TEST 5 + bench | (this commit) |
+
 ## v14 release note (Dec 5 build, ZIP SHA-256 199991c7869ed3c6a77f98386bf109b36597a600669b47ad49ed4cd5dc6374be)
 
 Base: v12 (arena label v11: Stockfish-19 per-world hybrid, exact C++ tracker, capmark belief, threat-aware shortlist, breadth control variate, opening + plausibility priors, adaptive engine budget, 7.5 s move cap). Four changes:

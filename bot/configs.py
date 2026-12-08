@@ -240,6 +240,11 @@ class PlannerConfig:
     #    once our last value exceeds rep_win_value (od1dv534: Qh4-h8-h4 at +600 threw half a point). SHIPPED.
     rep_win_tax: float = 200.0
     rep_win_value: float = 300.0
+    # 13. Stockfish fast path (bot/sf_search.py, Dec 8): plain-board prep instead of set_fen(fen()), bitboard memo
+    #    key, synchronous raw UCI transport instead of python-chess's asyncio thread. Engine command stream and
+    #    values proven identical on 320 pairs; Python share per pair 0.45 -> 0.14 ms, transport -1.5 to -2.4 ms
+    #    under 2-core contention (the arena box). 0 = python-chess transport (sets FOW_SF_RAW=0 before start).
+    sf_raw: float = 1.0
 
 
 METHODS = {

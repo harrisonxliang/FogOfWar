@@ -17,6 +17,7 @@ Usage (and the referee invocation for local games):
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -205,6 +206,8 @@ def main():
           f"rep_win={int(getattr(cfg, 'rep_win_tax', 0) or 0)}",
           file=sys.stderr, flush=True)  # v16/v17: proof in the arena stderr of which knobs are live
     score_cap = int(args.score_cap or getattr(cfg, 'score_cap', 1536) or 1536)
+    if float(getattr(cfg, 'sf_raw', 1.0) or 0.0) <= 0:
+        os.environ['FOW_SF_RAW'] = '0'  # Dec 8 (#13): keep python-chess as the engine transport for this process
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base),
                            park=int(getattr(cfg, 'tracker_park', 0) or 0))
