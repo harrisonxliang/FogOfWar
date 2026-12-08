@@ -91,7 +91,25 @@ def choose(roots, weights, me, legal, q, repeat_draws):
     return best, table
 
 
-def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_share, rng, score_cap=1536):
+def visible_check(obs, side):
+    """Does an opponent piece we can see check our king? Unknown squares count as blockers."""
+    b = chess.Board(None)
+    for sq, ch in enumerate(obs):
+        if ch == '?':
+            b.set_piece_at(sq, chess.Piece(chess.PAWN, side))
+        elif ch != '-':
+            b.set_piece_at(sq, chess.Piece.from_symbol(ch))
+    k = b.king(side)
+    return k is not None and b.is_attacked_by(not side, k)
+
+
+def in_check(board, side):
+    k = board.king(side)
+    return k is not None and board.is_attacked_by(not side, k)
+
+
+def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_share, rng, score_cap=1536,
+               check_mult=1.0):
     """Possible boards to evaluate, merged into (boards, weights).
     From the exact tracker's set: belief-weighted and uniform draws. Once that set has
     ever been capped or truncated (the true board may be gone), a relax_share of the
@@ -116,11 +134,13 @@ def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_shar
     cnt = {}
     for b in list(draws) + rel:
         cnt.setdefault(b.board_fen(), [b, 0])[1] += 1
-    roots, ws = [], []
+    roots, ws, n_chk = [], [], 0
     for b, c in cnt.values():
         x = FowBoard(b.fen()); x.turn = side
+        if in_check(x, side):              # the opponent's last move gave check on this board
+            c *= check_mult; n_chk += 1
         roots.append(x); ws.append(c)
-    return roots, ws, {'relaxed': len(rel)}
+    return roots, ws, {'relaxed': len(rel), 'check_boards': n_chk}
 
 
 def main():
@@ -130,6 +150,11 @@ def main():
     ap.add_argument('--uniform', type=float, default=0.5, help='share of boards drawn uniformly')
     ap.add_argument('--relax', type=float, default=0.25,
                     help='share of boards from the relaxed tracker once the exact set was capped (0 = off)')
+    ap.add_argument('--check-mult', type=float, default=3.0,
+                    help='weight of boards where the opponent just gave check (arena players play an available '
+                         'hidden check 16%% of the time vs 5%% for a random move)')
+    ap.add_argument('--check-mult-after', type=float, default=8.0,
+                    help='the same right after a check we could see (40%% played)')
     ap.add_argument('--belief', default=str(ROOT / 'belief/B_capmark_int8.onnx'))
     ap.add_argument('--score-cap', type=int, default=1536)
     ap.add_argument('--seed', type=int, default=0)
@@ -153,6 +178,7 @@ def main():
     print('ready', flush=True)
 
     seen = {}            # (observation, uci) -> times played under that observation
+    prev_vis_check = False
     last_obs = ''
     for raw in sys.stdin:
         line = raw.strip()
@@ -176,8 +202,10 @@ def main():
         if not legal:
             return
         n_roots = args.roots if remaining > 30 else max(16, args.roots // 4)
+        mult = args.check_mult_after if prev_vis_check else args.check_mult
         roots, ws, info = make_roots(tracker, weighter, relax, side, last_obs, n_roots, args.uniform,
-                                     args.relax, rng, args.score_cap)
+                                     args.relax, rng, args.score_cap, check_mult=mult)
+        prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
         if move is None:
@@ -190,7 +218,7 @@ def main():
             weighter.record_move(move.uci())
         print('move ' + move.uci(), flush=True)
         print('[lean-json] ' + json.dumps({'move': move.uci(), 'roots': len(roots), 'S': tracker.size(),
-                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'table': table}),
+                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'check_boards': info['check_boards'], 'mult': mult, 'table': table}),
               file=sys.stderr, flush=True)
 
 
