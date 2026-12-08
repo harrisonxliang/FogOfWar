@@ -91,18 +91,25 @@ class PlannerConfig:
     # 0.7 3.7%, 0.5 1.4%; 70 v11-build games (~2800 moves) 0.7 W 0.6% / B 4.8%, 0.5 0.7% / 7.8%,
     # 0.3 1.0% / 5.7%. Pooled, 0.7 keeps the truth most often (3.1% vs 3.9%) -> Harrison's 0.7.
     tracker_keep_top: float = 0.7
-    # Parked worlds (tracker/cpp): the cap's discards survive in a side tier and rejoin S when
-    # they catch up and S has room; 0 = off. Dec 7 autopsy: 4 of v14's 18 losses had S collapsed
-    # to 1-3 wrong boards. Value = parked-group cap. A/B pending.
-    tracker_park: float = 0
-    # Dec 7 residual-fit terms (boardeval/evaluator.py comments). All A/B pending; 0/1 = off/fitted.
+    # Parked worlds (tracker/cpp, v16): the cap's discards survive in a side tier and rejoin S
+    # when they catch up and S has room; 0 = off. Value = parked-group cap. Dec 7 autopsy: 4 of
+    # v14's 18 losses had S collapsed to 1-3 wrong boards; on those 18 games the true world is
+    # absent 3.7% of moves with the prior alone, 1.5% with parking; 12 v14/v15 games 5.7% -> 0.3%.
+    # AB 180+2 5-5-1 valid (self-play rarely hits the cap, so the arena-replay retention is the
+    # evidence). Cost: +4 s per game, 14/777 updates past the 1.5 s tracker budget by <= 0.4 s;
+    # the catch-up stops at 0.8 of the tracker budget (all of it when S emptied).
+    tracker_park: float = 100000
+    # Dec 7 residual-fit terms (boardeval/evaluator.py comments). All neutral in 60+1 A/B (vision
+    # 5-6-1, pawn 6-6, seen_key x4 11-12-1, queen x2 6-5-1) -> kept off / at 1.0; 0/1 = off/fitted.
     vision_term: float = 0.0      # +7 cp per square of vision difference
     pawn_fog: float = 0.0         # +60 cp per pawn x endgame phase
     seen_key: float = 1.0         # scale on the 8 cp "key piece inside enemy vision"; fit says ~4
     queen_exposure: float = 1.0   # scale on the queen exposure part alone (6 cp/square)
-    # Cap on a sampled world's value in the aggregate mean (decide.aggregate win_cap). 0 = off.
-    # Bounds the snipe hunt: with 1500, a 7% king-capture world adds ~105 cp instead of ~7000.
-    win_cap: float = 0.0
+    # Cap on a sampled world's value in the aggregate mean (decide.aggregate win_cap; v16). 0 = off.
+    # Bounds the snipe hunt: with 1500, a 7% king-capture world adds ~105 cp instead of ~7000
+    # (fd1n9pis Bc5: +8367 -> -171). The king-loss veto and the worst-case term are untouched.
+    # AB: 60+1 6-5 valid and 7-5 (13-10 over 23), 180+2 9-3 (W 5-1, B 4-2); pooled 22-13 (0.63).
+    win_cap: float = 1500.0
     belief_topk_random: float = 128
     belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *

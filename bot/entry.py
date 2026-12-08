@@ -194,6 +194,9 @@ def main():
         overrides.setdefault('eval_mode', 'stockfish')
         overrides.setdefault('sf_path', args.stockfish)
     cfg = for_method(args.method, **overrides)
+    print(f"[bot] cfg: tracker_prior={getattr(cfg, 'tracker_prior', 0)} keep_top={getattr(cfg, 'tracker_keep_top', 0)} "
+          f"tracker_park={int(getattr(cfg, 'tracker_park', 0) or 0)} win_cap={int(getattr(cfg, 'win_cap', 0) or 0)}",
+          file=sys.stderr, flush=True)  # v16: proof in the arena stderr of which knobs are live
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base),
                            park=int(getattr(cfg, 'tracker_park', 0) or 0))

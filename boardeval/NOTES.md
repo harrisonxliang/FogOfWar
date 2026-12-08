@@ -979,3 +979,37 @@ Control (v14's 62 games, prior OFF as played vs ON replayed), 76 real hidden-sni
 80% -> 97% (lost games 64% -> 95%), truth in top-k 79% -> 93%, sniper mass median 10.2% -> 14.5%,
 <2%-mass snipes 22% -> 16%. The prior widens sniper awareness. Guard-mode hang risk A/B: 6-6 (fired
 ~15 moves per game-side even at P >= 0.9 and >= 250 cp) -> off; the Qa3 outlier stays a one-off.
+
+Dec 7 late evening — v16 decided and built (main after the v17 merge, 5ecd7b6).
+Win cap, third match, the arena's 180+2 clock, 12 games: 9-3 (W 5-1, B 4-2). With the two 60+1
+matches (6-5 valid, 7-5): 22-13 over 35 valid games (0.63). The mechanism is verified on the duck loss
+(fd1n9pis Bc5: +8367 -> -171 with the cap) and the self-play sign is the same at both clocks.
+SHIPS at 1500 (configs.win_cap). The king-loss veto and the lam worst-case term are untouched: the
+cap only clips the upside of a sampled king-capture world inside the mean.
+Parked worlds (tracker side tier for the cap's discards): 180+2 A/B 5-5-1 valid, 5-6-1 raw with one sleep forfeit (neutral, as expected:
+self-play rarely hits the 100k cap). Arena-replay evidence instead (timing_park.py, 12 v14/v15
+games, 777 updates, prior on in both arms): truth absent on our moves 22/388 (5.7%) -> 1/388
+(0.3%); tracker time mean 42 -> 105 ms per update, p90 18 -> 107 ms, p99 1.06 -> 1.68 s, max 1.49 ->
+1.86 s; 14 of 777 updates ran past the 1.5 s tracker budget (none before), by at most 0.4 s; total
+tracker time +4 s per game at a 180 s clock. The cost lands exactly on the capped positions, which
+are the time-starved ones (i2651i30), so if the arena v16 games show rounds=1 on 100k positions
+more often than v15 did, set tracker_park 0 first. SHIPS at 100000 (configs.tracker_park).
+Arena, Dec 7 evening (EST), the switch-back read with the Elo model (our rating before each game,
+opponents' current ratings): v15 over its 26 games 10-14-2, W 7-6, B 3-8-2, avg opp 1536,
+expected 13.6 points, actual 11.0 (-2.6, 1.0 SE). v14 re-activated afterwards: 1-7-1 over 9,
+W 0-4-1, B 1-3, avg opp 1671, expected 2.9, actual 1.5 (-1.4, 0.9 SE). v14's first 62 games were
++12.1 over expectation (+3.1 SE; the rating was catching up from 1459). So the same bot that went
+61% before v15 is 17% after it: the field we are being paired with has changed (v14-after avg opp
+1671), and 20-game windows are noise. The judging rule stands.
+The seven Dec 7 candidates, where they ended up: (1) parked worlds SHIPS (retention), (2) belief
+calibration on the sniper set NOT STARTED, (3) win cap SHIPS, (4) queen exposure x2 6-5-1 OFF,
+(5) fog pawn term 6-6 OFF, (6) vision term 5-6-1 OFF, (7) deeper book NOT STARTED. Extras: seen key
+x4 11-12-1 OFF, opp-view engine model 1-11 OFF, hang risk 4-8 and guard 6-6 OFF, piece exposure
+retest 6-6 OFF, invisible attack 5-7 OFF. Of the four residual-fit terms none moved self-play; the
+fit measures what correlates with winning on the true board, the planner needs what changes a
+decision for the better under the bot's own uncertainty, and those are different things.
+v16 ZIP (built from main): SHA f4246cee7a31a4465909355c07c411f01c399d0511f6ca2dc7c2f89677014caa before
+the stderr marker was added; see version_updates/v16.md for the final SHA.
+Final v16 ZIP (with the startup marker '[bot] cfg: tracker_prior=1.0 keep_top=0.7 tracker_park=100000 win_cap=1500'): SHA ef62143137678fa4b28fc88c44e98541e0bcf753c89400abd453389950cd3b6a.
+Correction: two config comments tidied after that build (no behaviour change); the FINAL v16 ZIP SHA is 8042c222fe2d78926c48b61b7acc51745cefc27aa873bf9dabb7234f4dc2bf94.
+Packaging audit: belief/download.py and belief/filter_strong.py (Harrison's corpus tooling, not imported by the bot) carry the private arena base URL and had shipped in every ZIP since the belief package was staged; make_submission.py now skips them. FINAL v16 ZIP SHA 2152ae7b12e87f1353f5b5ac71b1ba0ac990f7e5fa09b604006e3fd37dbfd107.

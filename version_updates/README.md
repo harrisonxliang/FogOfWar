@@ -7,14 +7,15 @@ shipped, and how the version did in the arena.
 
 | Note | Arena label | Built from | Live (EST) | Games | W-L-D | White / Black | Avg opp | Perf | Elo | One line |
 |---|---|---|---|---|---|---|---|---|---|---|
-| [v15.md](v15.md) | v15 (candidate, not yet uploaded) | `ed78b0b` + keep_top knob | - | - | - | - | - | - | - | likelihood-ordered tracker cap: true world kept on 96.3% of moves in v14's lost games vs 82.4% |
-| [v14.md](v14.md) | **v14** (live) | `3f17332` (code `e7781aa`) | Dec 7 02:16 - | 50 | 32-18-0 (64%) | 17-8 / 15-10 | 1544 | 1715 | 1459 -> 1543 | belief-guided world selection above the score cap: the black fix |
+| [v16.md](v16.md) | v16 (candidate, built Dec 7 22:40 EST, not yet uploaded) | main after `5ecd7b6` | - | - | - | - | - | - | - | parked worlds (true world kept on 99.7% of moves vs 94.3% on 12 arena games) + king-capture value cap (self-play 22-13) |
+| [v15.md](v15.md) | v15 | `9d75159` | Dec 7 16:42 - 21:03 | 26 | 10-14-2 (42%) | 7-6-0 / 3-8-2 | 1536 | 1457 | 1557 -> 1536 | likelihood-ordered tracker cap: true world kept on 96.3% of moves in v14's lost games vs 82.4%; Elo-model -2.6 games (1.0 SE), not a regression |
+| [v14.md](v14.md) | **v14** (live again since Dec 7 21:03) | `3f17332` (code `e7781aa`) | Dec 7 02:16 - 16:42, then 21:03 - | 71 | 39-31-1 (56%) | 21-14-1 / 18-17-0 | 1587 | 1663 | 1459 -> 1557; after the revert 1536 -> 1525 (1-7-1 in 9) | belief-guided world selection above the score cap: the black fix |
 | [v12.md](v12.md) | v12 (= internal v13) | `385e60c` | Dec 4 13:51 - 17:19 | 28 | 8-20-0 (29%) | 5-9 / 3-11 | 1715 | 1526 | 1503 -> 1512 | belief temperature 1, capture-risk penalty, one-move book |
 | [v11.md](v11.md) | v11 (= internal v12) | `9ac041a` | Dec 4 04:33 - Dec 6 21:49 | 366 | 148-213-5 (41%) | 86-94-3 / 62-119-2 | 1608 | 1530 | 1472 -> 1568 peak -> 1476 | opening + plausibility priors, adaptive engine budget, queen exposure, threat shortlist |
 | [v10.md](v10.md) | v10 | `c5ef591` | Dec 3 01:06 - Dec 4 03:17 | 166 | 69-95-2 (42%) | 36-46-1 / 33-49-1 | 1566 | 1513 | 1378 -> 1472 | Stockfish hybrid value, belief temperature 3, breadth control variate, king exposure, 6 s cap |
 | [v9.md](v9.md) | v9 | `f63d43b` | Dec 2 19:24 - 23:27 | 14 | 2-12-0 (14%) | 1-6 / 1-6 | 1648 | 1203 | 1366 -> 1351 | endgame terms live, search pruning; reverted to v8 the same night |
 
-Records are from the arena games API on Dec 7 (all 956 of our games). "Perf" is
+Records are from the arena games API on Dec 7 22:20 EST (all 1003 of our games). "Perf" is
 the opponent-adjusted performance rating (opponents' current Elo). Arena
 version v13 (Dec 6 23:14 - Dec 7 02:04, 3-12-1) was a different bot uploaded by
 Harrison and is not documented here.

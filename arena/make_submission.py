@@ -24,6 +24,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TOP_FILES = ['referee.py', 'uniform_random.py']
 PACKAGES = ['bot', 'boardeval', 'boardgen', 'tracker', 'belief']
 SKIP_PREFIXES = ('test_', 'check_')  # tests/harnesses don't ship
+# Corpus tooling that is not imported by the bot and carries the arena's private base URL
+# (Dec 7 packaging audit): never ship it.
+SKIP_FILES = {'download.py', 'filter_strong.py'}
 
 
 SCRIPTS = ('run.sh', 'build.sh')
@@ -72,7 +75,7 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
     for package in PACKAGES:
         (dest / package).mkdir(exist_ok=True)
         for src in sorted((ROOT / package).glob('*.py')):
-            if src.name.startswith(SKIP_PREFIXES):
+            if src.name.startswith(SKIP_PREFIXES) or src.name in SKIP_FILES:
                 continue
             shutil.copy(src, dest / package / src.name)
         init = dest / package / '__init__.py'
