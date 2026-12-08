@@ -105,6 +105,14 @@ class PlannerConfig:
     v15_worlds: int = 256
     v15_min: int = 64
     v15_frac: float = 0.3
+    # Safety first (v16, Dec 8): moves whose mean material outcome over the v15
+    # mixture boards (kernel quiescence, clipped +-30 pawns) is more than
+    # safety_margin cp below the best move's are removed BEFORE the deep search,
+    # so an 8-board search cannot outvote the 256-board capture check
+    # (reports/v15/why_risk.py: ~800cp optimism vs ~50cp risk on real mistakes).
+    # Runs the v15 board pass; its risk penalty applies only when v15 > 0.
+    safety_first: float = 0.0
+    safety_margin: float = 150.0
     # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).

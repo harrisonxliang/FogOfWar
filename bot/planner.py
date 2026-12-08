@@ -417,7 +417,9 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     # picture over the FULL scored world set once per move, then correct every
     # round's K-world sample by (B_full - B_sample). Cap the pass by budget.
     bp = None
-    if getattr(cfg, 'v15', 0.0) > 0 and searcher is not None and len(worlds) > 1:
+    safety_info = None
+    v16 = getattr(cfg, 'safety_first', 0.0) > 0
+    if (getattr(cfg, 'v15', 0.0) > 0 or v16) and searcher is not None and len(worlds) > 1:
         # v15 risk pass: mixture boards (belief + uniform over the full set),
         # equal weights; doubles as the breadth control variate's full set.
         try:
@@ -428,9 +430,20 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             bp = BreadthPass(boards, None, allowed, side, max_worlds=n)
             if not bp.ok:
                 bp = None
-            elif cfg.v15_risk > 0:
-                for mv, dn in zip(bp.moves, bp.down):
-                    penalties[mv] = penalties.get(mv, 0.0) + cfg.v15_risk * float(dn)
+            else:
+                if cfg.v15 > 0 and cfg.v15_risk > 0:
+                    for mv, dn in zip(bp.moves, bp.down):
+                        penalties[mv] = penalties.get(mv, 0.0) + cfg.v15_risk * float(dn)
+                if v16:
+                    vals = np.where(np.isfinite(bp.b_clip), bp.b_clip, -np.inf)
+                    best = float(vals.max())
+                    if np.isfinite(best):
+                        keep = [mv for mv, v in zip(bp.moves, vals) if v >= best - cfg.safety_margin]
+                        if keep:
+                            safety_info = {'kept': len(keep), 'of': len(allowed)}
+                            allowed = keep
+                            if fallback not in {mv.uci() for mv in keep}:
+                                fallback = bp.moves[int(np.argmax(vals))].uci()
         except Exception:
             bp = None  # fail-open: v14's breadth pass below
     if bp is None and cfg.breadth > 0.0 and searcher is not None and len(worlds) > 1:
@@ -483,6 +496,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
 
     diag['breadth'] = ({'worlds': bp.n_full, 'ms': round(bp.seconds * 1000)}
                        if bp is not None else None)
+    diag['safety'] = safety_info
 
     for k, m in cfg.widening:
         if now() >= deadline:

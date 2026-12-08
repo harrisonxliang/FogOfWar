@@ -183,6 +183,7 @@ class BreadthPass:
                                 len(self.moves), side)
         self.b_full = weighted_breadth(matrix, p)
         self.down = downside(matrix, p)
+        self.b_clip = weighted_breadth(np.where(matrix > ILLEGAL / 2, np.clip(matrix, -3000.0, 3000.0), ILLEGAL), p)
         self.n_full = len(boards)
         self.seconds = time.perf_counter() - t0
         _note_cost(self.seconds, len(boards) * len(self.moves))

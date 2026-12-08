@@ -31,9 +31,17 @@ T = "baby there's no plane"
 GAMES = '/tmp/claude-1000/s/398233321973/scratchpad/v14'
 
 
+import os
+ARMS = os.environ.get('ARMS', 'v14,v15_mix,v15_r1,v15_r2').split(',')
+OUT = os.environ.get('OUT', 'sweep_v15.jsonl')
+
+
 def arms(cfg):
     v = lambda **k: dataclasses.replace(cfg, v15=1.0, **k)
-    return (('v14', cfg), ('v15_mix', v(v15_risk=0.0)), ('v15_r1', v(v15_risk=1.0)), ('v15_r2', v(v15_risk=2.0)))
+    table = {'v14': cfg, 'v15_mix': v(v15_risk=0.0), 'v15_r1': v(v15_risk=1.0), 'v15_r2': v(v15_risk=2.0),
+             'v16': dataclasses.replace(cfg, safety_first=1.0)}
+    # a trailing digit is a repeat of the same arm (separate run, same seed): v14_2, v16_2
+    return tuple((a, table[a.rsplit('_', 1)[0] if a.rsplit('_', 1)[-1].isdigit() else a]) for a in ARMS)
 
 
 def run_game(path):
@@ -70,6 +78,7 @@ def run_game(path):
                 out[name] = ch
                 out[name + '_breadth'] = dg.get('breadth')
                 out[name + '_rounds'] = dg.get('completed_rounds')
+                out[name + '_safety'] = dg.get('safety')
             rows.append(out)
         tr.record_move(chess.Move.from_uci(played)); W.record_move(played); ours += 1
     return rows
@@ -80,7 +89,7 @@ if __name__ == '__main__':
     files = sorted(glob.glob(GAMES + '/*.json.gz'))
     if len(sys.argv) > 2:
         files = files[:int(sys.argv[2])]
-    with Pool(int(sys.argv[1]) if len(sys.argv) > 1 else 7) as pool, open('sweep_v15.jsonl', 'w') as fh:
+    with Pool(int(sys.argv[1]) if len(sys.argv) > 1 else 7) as pool, open(OUT, 'w') as fh:
         n = 0
         for rows in pool.imap_unordered(run_game, files):
             for r in rows:
