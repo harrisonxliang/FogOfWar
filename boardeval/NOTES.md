@@ -915,3 +915,25 @@ or |S| < cap/2); groups lagging > 16 events are dropped. ft_set_park / ft_park_s
     total 48 -> 87 s per 4 games; that is planner time. A/B at 180+2 queued (park180).
 A/Bs running from the v16 tree (cand knob on vs same tree off, 12 games each): vision, pawnfog,
 seen4; queued: qexp2 (queen_exposure 2), park180 (tracker_park 100k at 180+2).
+
+## Dec 7 night — v15 live (2-3-1 after 6), the three losses, and two planner fixes
+v15's tracker held the truth: killtrace (prior on) absent moves 0 / 7 / 0 in the three losses
+(prior off: 1 / 26 / 0). The losses are planner decisions with the truth in hand:
+- fd1n9pis (duck 2034, W) ply 28 Bc5 into a queen on e7 present in all 14 worlds: the planner's
+  mean for Bc5 was +8367 because the black king's square was uncertain and in 1-2 of 14 sampled
+  worlds it stood on c5 (Bxc5 = +100k). Snipe-hunt distortion -> win_cap (v17 worktree,
+  decide.aggregate clips world values at +win_cap before the mean; unit: 6864 -> -171, the quiet
+  move wins). A/B wincap running.
+- k6lvabhg (Tiger 1526, W) ply 34 Qa3 into a bishop on e7. The user's private stderr: worlds=489
+  scored=489 rounds=3 5168 ms allowed=45/46 - a healthy bot. Locally the planner ranks Qa3 31st-42nd
+  under five seeds and two budgets and never plays it; the full belief (capmark/T + plausibility)
+  puts 0.995 on the e7 bishop; explain shows every sampled world answers e7a3 (-1590). Unexplained
+  outlier of the sampled-world pipeline; the robust answer is a sample-independent check ->
+  hang_risk (v18 worktree, bot/hang_risk.py): expected loss of a quiet move's piece to a hidden
+  attacker over the top-512 scored worlds. Qa3 gets 895 cp; cost 18-45 ms. A/B hangrisk running.
+  Also: Rd1 two plies later (autopsy flagged 100% mass) was a successful trap (Qxd1 Nxd1 won Q for R).
+- i2651i30 (duck, B) ply 37 d8a5 at |S| = 100k, rounds=1: time-starved at the cap (the prior kept
+  the truth on 29 of 36 moves where the old cap lost 26). hang_risk 2 cp there (sniper not in the
+  scored 1536): a top-k / cap-size problem, not a pricing one.
+Autopsy caveat found tonight: the 'mass on the sniper' in snipeautopsy.py is capmark-only (no
+plausibility prior); the bot's full weights agreed in the cases checked (0.994 vs 0.995).
