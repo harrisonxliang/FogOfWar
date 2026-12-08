@@ -100,7 +100,8 @@ def build(roots, w, me, a1):
 
 
 def solve(nodes, fixed, w, iters=400):
-    """CFR+ on one a1 subgame. Returns (guaranteed value, pimc value, n infosets)."""
+    """CFR+ on one a1 subgame. Returns (guaranteed value, pimc value, n infosets, exploitability gap:
+    upper value from our best response to the opponent's average strategy minus the guaranteed value)."""
     w = np.asarray(w, float)
     # our infosets: intersection of legal a2 across their nodes
     inf_moves = {}
@@ -132,7 +133,7 @@ def solve(nodes, fixed, w, iters=400):
     for k, c in enumerate(cols):
         imask[k, :len(c)] = True
     R = np.zeros((K, A)); Sbar = np.zeros((K, A))
-    Ro = np.zeros(N); roots_with_nodes = np.unique(sidx)
+    Ro = np.zeros(N); Tbar = np.zeros(N); roots_with_nodes = np.unique(sidx)
     live = inf >= 0
 
     def our_sigma(Rk):
@@ -161,6 +162,7 @@ def solve(nodes, fixed, w, iters=400):
         u = np.bincount(sidx, tau * v, minlength=len(w))
         Ro = np.maximum(Ro + (u[sidx] - v), 0)
         tau = opp_tau(Ro)
+        Tbar += t * tau
         # our update with the new opponent strategy
         if live.any():
             reach = (w[sidx] * tau)[live]
@@ -175,29 +177,39 @@ def solve(nodes, fixed, w, iters=400):
     vp = fixv.copy()
     if live.any():
         vp[live] = np.where(mask[live], Lm[live], -1).max(1)
-    tot_w, g, p = 0.0, 0.0, 0.0
+    # upper value: our best response to the opponent's average strategy
+    tb = Tbar / np.maximum(np.bincount(sidx, Tbar, minlength=len(w))[sidx], 1e-12) if N else Tbar
+    up_nodes = 0.0
+    if live.any():
+        q = np.zeros((K, A))
+        np.add.at(q, inf[live], (w[sidx] * tb)[live][:, None] * np.where(mask[live], Lm[live], 0))
+        up_nodes = float(np.where(imask, q, -np.inf).max(1).clip(min=0).sum())
+    fixed_nodes = ~live
+    up_nodes += float((w[sidx] * tb * np.nan_to_num(fixv))[fixed_nodes].sum()) if N else 0.0
+    tot_w, g, p, up = 0.0, 0.0, 0.0, up_nodes
     for si in set(fixed) | set(roots_with_nodes.tolist()):
         if si in fixed:
-            g += w[si] * fixed[si]; p += w[si] * fixed[si]
+            g += w[si] * fixed[si]; p += w[si] * fixed[si]; up += w[si] * fixed[si]
         else:
             m = sidx == si
             g += w[si] * v[m].min(); p += w[si] * vp[m].min()
         tot_w += w[si]
     if tot_w == 0:
-        return -1.0, -1.0, K
-    return g / tot_w, p / tot_w, K
+        return -1.0, -1.0, K, 0.0
+    return g / tot_w, p / tot_w, K, up / tot_w - g / tot_w
 
 
-def decide(roots, w, me, legal, k=8, iters=400):
+def decide(roots, w, me, legal, k=8, iters=400, short=None):
     """Returns dict: move (equilibrium choice), pimc (same tree, fusion), screen, values."""
-    moves = [m for m in legal]
-    sc = screen(roots, w, me, moves)
-    short = sorted(moves, key=lambda m: -sc[m])[:k]
+    moves = list(legal) if legal is not None else []
+    if short is None:
+        sc = screen(roots, w, me, moves)
+        short = sorted(moves, key=lambda m: -sc[m])[:k]
     vals = {}
     for a1 in short:
         nodes, fixed = build(roots, w, me, a1)
         vals[a1.uci()] = solve(nodes, fixed, w, iters)
     gt = max(vals, key=lambda u: vals[u][0])
     pimc = max(vals, key=lambda u: vals[u][1])
-    return {'move': gt, 'pimc': pimc, 'screen': short[0].uci(), 'vals': vals,
+    return {'move': gt, 'pimc': pimc, 'screen': short[0].uci() if short else None, 'vals': vals,
             'shortlist': [m.uci() for m in short]}
