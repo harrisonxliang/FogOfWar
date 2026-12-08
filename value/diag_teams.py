@@ -109,6 +109,7 @@ def main():
     ap.add_argument('--per-team', type=int, default=40)
     ap.add_argument('--us-dir', default='/tmp/claude-1000/s/398233321973/scratchpad/v14')
     ap.add_argument('--jobs', type=int, default=14)
+    ap.add_argument('--matched', action='store_true', help='opponents rated 1400-1750 for every group')
     args = ap.parse_args()
     root = ROOT / 'data/raw_recent'
     idx = [json.loads(l) for l in open(root / 'index.jsonl')]
@@ -120,6 +121,10 @@ def main():
                 jobs.append((str(root / f"games/{r['id']}.json.gz"), team)); per[team] += 1
     for f in sorted(Path(args.us_dir).glob('*.json.gz'))[:args.per_team]:
         jobs.append((str(f), US))
+    if args.matched:
+        from value.gap_breakdown import select_jobs
+        jobs = [(f, t) for f, t, _ in select_jobs(args.per_team, 1400, 1750, args.us_dir)]
+        per = collections.Counter(t for _, t in jobs)
     with Pool(args.jobs) as pool:
         res = pool.map(game_job, jobs, chunksize=1)
     team_group = {t: g for g, ts in GROUPS.items() for t in ts}
