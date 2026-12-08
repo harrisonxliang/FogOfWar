@@ -23,6 +23,12 @@ from belief.model import Block
 N_COUNT = 9            # enemy piece counts 0..8 per inventory slot
 N_GAP = 21             # rating gap buckets of 50 Elo, clipped to +-500
 GAP_ZERO = N_GAP // 2
+N_R = 12               # absolute rating buckets of 100 Elo from 1200 (v2 rating conditioning)
+
+
+def rating_bucket(elo):
+    """Absolute rating (Elo) -> bucket 0..N_R-1 (tensor or array)."""
+    return ((elo - 1200.0) / 100.0).round().clip(0, N_R - 1)
 
 
 def gap_bucket(gap_elo):
@@ -39,6 +45,8 @@ class ValueConfig:
     d_ff: int = 512
     dropout: float = 0.1
     use_gap: bool = True
+    n_aux: int = 0          # v1: auxiliary future-event heads (d4, d8, d16, drop2, king8)
+    use_ratings: bool = False  # v2: own and opponent rating tokens (query as 'vs a strong opponent')
 
 
 class ValueNet(nn.Module):
@@ -61,6 +69,11 @@ class ValueNet(nn.Module):
         self.blocks = nn.ModuleList(Block(d, cfg.n_heads, cfg.d_ff, cfg.dropout) for _ in range(cfg.n_layers))
         self.ln_f = nn.LayerNorm(d)
         self.head = nn.Linear(d, 3)             # win, draw, loss (viewer)
+        self.aux = nn.Linear(d, cfg.n_aux) if cfg.n_aux else None
+        if cfg.use_ratings:
+            self.own_r = nn.Embedding(N_R, d)
+            self.opp_r = nn.Embedding(N_R, d)
+            self.glob_r = nn.Embedding(2, d)
         self.register_buffer('sq_idx', torch.arange(64), persistent=False)
         self.register_buffer('inv_idx', torch.arange(N_INV), persistent=False)
         self.apply(self._init)
@@ -73,7 +86,11 @@ class ValueNet(nn.Module):
         elif isinstance(m, nn.Embedding):
             nn.init.normal_(m.weight, std=0.02)
 
-    def forward(self, cur, last, age, inv, ply, to_move, gap):
+    def forward(self, cur, last, age, inv, ply, to_move, gap, own_r=None, opp_r=None):
+        return self.forward_all(cur, last, age, inv, ply, to_move, gap, own_r, opp_r)[0]
+
+    def forward_all(self, cur, last, age, inv, ply, to_move, gap, own_r=None, opp_r=None):
+        """(wdl logits, aux outputs or None)."""
         if not self.cfg.use_gap:
             gap = torch.full_like(gap, GAP_ZERO)
         B = cur.shape[0]
@@ -81,11 +98,16 @@ class ValueNet(nn.Module):
         inv_tok = (self.inv_type(self.inv_idx) + self.inv_count(inv.clamp(0, N_COUNT - 1)))
         g = self.glob.weight
         extra = torch.stack([self.ply(ply) + g[0], self.to_move(to_move) + g[1], self.gap(gap) + g[2]], dim=1)
-        x = torch.cat([self.cls.expand(B, -1, -1), sq, inv_tok, extra], dim=1)   # [B, 1+64+7+3, d]
+        parts = [self.cls.expand(B, -1, -1), sq, inv_tok, extra]
+        if self.cfg.use_ratings:
+            gr = self.glob_r.weight
+            parts.append(torch.stack([self.own_r(own_r) + gr[0], self.opp_r(opp_r) + gr[1]], dim=1))
+        x = torch.cat(parts, dim=1)   # [B, 1+64+7+3(+2), d]
         x = self.drop(x)
         for blk in self.blocks:
             x = blk(x)
-        return self.head(self.ln_f(x[:, 0]))
+        h = self.ln_f(x[:, 0])
+        return self.head(h), (self.aux(h) if self.aux is not None else None)
 
 
 def build(cfg: ValueConfig | dict) -> ValueNet:
