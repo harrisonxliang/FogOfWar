@@ -52,9 +52,18 @@ def analyze(replay_path, side_name, targets, budget, method, score_cap,
     for i in range(len(frames) - 1):
         ply = frames[i]['ply']
         obs = frames[i][side_name]
-        tracker.update(obs)
         if weighter is not None:
             weighter.observe(obs)
+            # Same order and gate as bot/entry.py: the cap prior for this update
+            # (v15+). Without it the replay reproduces the v14 tracker.
+            if (getattr(cfg, 'tracker_prior', 0) > 0 and tracker.size() >= 5000
+                    and hasattr(weighter, 'log_marginals') and hasattr(tracker, 'set_prior')):
+                try:
+                    tracker.set_prior(weighter.log_marginals(),
+                                      keep_top=float(getattr(cfg, 'tracker_keep_top', 0.7)))
+                except Exception as error:
+                    print(f'[replay] cap prior skipped ({error})')
+        tracker.update(obs)
         mover_is_us = (ply % 2 == 0) == side
         actual_uci = frames[i + 1]['move']
         if mover_is_us:
