@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>  // std::abs(int) — the search kernel's centrality term
 #include <cstring>
+#include <deque>
 #include <random>
 #include <string>
 #include <unordered_set>
@@ -335,6 +336,17 @@ struct Tracker {
     bool has_prior = false;
     double prior[64][7];
     double keep_top = 0.7;  // share of the cap filled by top-scored worlds; rest uniform
+    // Parked worlds (Dec 7, P3). Every cap cut throws consistent worlds away for
+    // ever; in v14's 18 arena losses the true world was gone at 8 losing
+    // decisions, 4 with the live set collapsed to 1-3 wrong boards. The cut's
+    // tail is parked at its history position and advanced through later
+    // events with the update budget's leftover; a group that catches up rejoins
+    // S (deduplicated) when the live set has room. ft_set_park(0) = off.
+    struct Group { std::vector<World> v; size_t pos; bool exp; };
+    std::deque<Group> parked;
+    long long park_cap = 0;
+    bool parking_blocked = false;  // while advancing parked groups or rebuilding
+    long long stat_park_groups = 0, stat_park_merged = 0, stat_park_dropped = 0, stat_park_recovered = 0;
 
     double prior_score(const World& w, u64 unseen) const {
         const u64 theirs = w.occ[!side];
@@ -386,6 +398,31 @@ struct Tracker {
         return true;
     }
 
+    // Park the tail v[limit..) of a cut (the live set keeps v[0, limit)).
+    void park_tail(std::vector<World>& v, long long limit) {
+        if (park_cap <= 0 || parking_blocked || (long long)v.size() <= limit) return;
+        Group g; g.pos = history.size(); g.exp = true;
+        const long long tail = (long long)v.size() - limit;
+        if (tail <= park_cap) {
+            g.v.assign(v.begin() + limit, v.end());
+        } else {
+            // the tail's head is the next-most-likely under the prior (when one
+            // was set); keep half of it and a uniform sample of the rest
+            const long long head = park_cap / 2;
+            g.v.assign(v.begin() + limit, v.begin() + limit + head);
+            std::vector<World> rest(v.begin() + limit + head, v.end());
+            const long long want = park_cap - head;
+            for (long long i = 0; i < want; i++) {
+                std::uniform_int_distribution<long long> d(i, (long long)rest.size() - 1);
+                std::swap(rest[i], rest[d(rng)]);
+            }
+            g.v.insert(g.v.end(), rest.begin(), rest.begin() + want);
+        }
+        parked.push_back(std::move(g));
+        stat_park_groups++;
+        while (parked.size() > 2) { parked.pop_front(); stat_park_dropped++; }
+    }
+
     void cap_in_place(std::vector<World>& v, long long limit, u64 unseen = 0) {
         if (limit <= 0 || (long long)v.size() <= limit) return;
         stat_capped++;
@@ -400,6 +437,7 @@ struct Tracker {
                 std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
                 std::swap(v[i], v[d(rng)]);
             }
+            park_tail(v, limit);
             v.resize(limit);
             return;
         }
@@ -407,7 +445,53 @@ struct Tracker {
             std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
             std::swap(v[i], v[d(rng)]);
         }
+        park_tail(v, limit);
         v.resize(limit);
+    }
+
+    // Advance parked groups through the history they have not seen yet, within
+    // the deadline; merge a caught-up group when the live set has room.
+    void advance_parked(Clock::time_point deadline) {
+        if (parked.empty() || park_cap <= 0) return;
+        parking_blocked = true;
+        while (!parked.empty() && Clock::now() < deadline) {
+            Group& g = parked.front();
+            if (g.pos >= history.size()) {
+                if ((long long)(worlds.size() + g.v.size()) <= cap || (long long)worlds.size() < cap / 2) {
+                    std::unordered_set<World, WorldHash> seen(worlds.begin(), worlds.end());
+                    long long added = 0;
+                    for (const World& w : g.v)
+                        if (seen.insert(w).second) { worlds.push_back(w); added++; }
+                    stat_park_recovered += added;
+                    stat_park_merged++;
+                    if ((long long)worlds.size() > cap) cap_in_place(worlds, cap, 0);  // blocked: plain cut
+                    parked.pop_front();
+                    continue;
+                }
+                break;  // live set is healthy and full: keep the group as insurance
+            }
+            if (history.size() - g.pos > 16) { parked.pop_front(); stat_park_dropped++; continue; }
+            const std::string& ev = history[g.pos];
+            if (ev[0] == 'm') {
+                int f, t, pr;
+                std::sscanf(ev.c_str() + 1, "%d,%d,%d", &f, &t, &pr);
+                apply_ours(g.v, Move{(int8_t)f, (int8_t)t, (int8_t)pr});
+                g.exp = false;
+            } else {
+                Obs m;
+                m.parse(ev.c_str() + 1, side);
+                if (!g.exp) { g.v = filter(g.v, m); g.exp = true; }
+                else {
+                    const double left = std::chrono::duration<double>(deadline - Clock::now()).count();
+                    if (left <= 0.0) break;
+                    g.v = expand(g.v, m, left, park_cap);
+                    g.exp = true;
+                }
+            }
+            g.pos++;
+            if (g.v.empty()) { parked.pop_front(); stat_park_dropped++; }
+        }
+        parking_blocked = false;
     }
 
     std::vector<World> filter(const std::vector<World>& in, const Obs& m) {
@@ -508,6 +592,7 @@ struct Tracker {
     }
 
     long long update(const char* obs, double budget_s) {
+        const auto t0 = Clock::now();
         Obs m;
         if (!m.parse(obs, side)) return -1;
         history.push_back(std::string("o") + std::string(obs, 64));
@@ -520,6 +605,12 @@ struct Tracker {
         cap_in_place(worlds, cap, ~m.visible);
         has_prior = false;  // a prior is valid for ONE observation only
         prev_obs.assign(obs, 64);
+        if (budget_s > 0 && !parked.empty()) {
+            // leftover of this update's budget (all of it when S just emptied)
+            const double frac = worlds.empty() ? 1.0 : 0.8;
+            advance_parked(t0 + std::chrono::duration_cast<Clock::duration>(
+                std::chrono::duration<double>(budget_s * frac)));
+        }
         return (long long)worlds.size();
     }
 
@@ -533,6 +624,7 @@ struct Tracker {
 
     // Replay the whole history from the start position with a beam cap.
     long long rebuild(double budget_s, long long beam) {
+        parking_blocked = true;
         const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
             std::chrono::duration<double>(budget_s));
         std::vector<World> v{start_position()};
@@ -557,6 +649,7 @@ struct Tracker {
         }
         if (!v.empty()) worlds.swap(v);
         else worlds.clear();
+        parking_blocked = false;
         return (long long)worlds.size();
     }
 
@@ -645,6 +738,15 @@ const double S_HIDDEN_ATT = 40, S_SEEN_KEY = 8, S_EXPOSURE = 12, S_QEXPOSURE = 6
 const double S_PEXP_N = 4.0, S_PEXP_B = 4.0, S_PEXP_R = 3.0, S_PEXP_DEF = 0.35;
 static double S_PIECE_EXPOSURE = 1.0;
 static double S_KQ_EXPOSURE = 1.0;   // ft_set_kq_exposure
+// Dec 7 residual fit (result ~ Stockfish eval of the true board + fog features,
+// 46k corpus positions of 1500+ games): cp per unit ON TOP of the engine.
+static double S_QEXP_SCALE = 1.0;    // ft_set_queen_exposure: queen part of the exposure term alone
+static double S_SEEN_SCALE = 1.0;    // ft_set_seen_key: fit says -33 cp per key piece inside enemy vision (we use -8)
+const double S_VISION_CP = 7.0;      // fit: +7.7..8.2 cp per square of vision difference (z=12)
+static double S_VISION_SCALE = 0.0;  // ft_set_vision
+const double S_PAWN_FOG_CP = 60.0;   // fit: pawn worth -19 + 92 x endgame phase cp beyond Stockfish
+static double S_PAWN_FOG_SCALE = 0.0;// ft_set_pawn_fog
+const double S_START_NPM = 2.0 * (2 * 300 + 2 * 310 + 2 * 500 + 900);  // both sides' non-pawn material at the start
 const double S_INVIS_ATT = 0.08;      // mirror evaluator.INVISIBLE_ATTACK
 static double S_INVIS_SCALE = 0.0;    // ft_set_invisible_attack
 static bool S_DELTA_ON = true;       // ft_set_delta: qsearch delta pruning
@@ -751,6 +853,13 @@ double s_eval(const World& w, int side, bool fog) {
     }
     if (fog) {
         const u64 vis[2] = {vision(w, 0), vision(w, 1)};
+        double fog_phase = 0.0;
+        if (S_PAWN_FOG_SCALE != 0.0) {
+            const u64 all = w.occ[0] | w.occ[1];
+            const double npm = S_PIECE[KNIGHT] * popcnt(w.bb[KNIGHT] & all) + S_PIECE[BISHOP] * popcnt(w.bb[BISHOP] & all)
+                             + S_PIECE[ROOK] * popcnt(w.bb[ROOK] & all) + S_PIECE[QUEEN] * popcnt(w.bb[QUEEN] & all);
+            fog_phase = std::min(1.0, std::max(0.0, 1.0 - npm / S_START_NPM));
+        }
         for (int c = 0; c <= 1; c++) {
             const double sign = (c == side) ? 1.0 : -1.0;
             const int king = lsb(w.bb[KING] & w.occ[c]);
@@ -788,10 +897,12 @@ double s_eval(const World& w, int side, bool fog) {
                         if (ex) p_exposure += pcp[t] * ex * (attackers_bb(w, s, c) ? S_PEXP_DEF : 1.0);
                     }
             }
-            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_KEY * seen
-                             - S_KQ_EXPOSURE * (S_EXPOSURE * exposure + S_QEXPOSURE * q_exposure)
+            score += sign * (-S_HIDDEN_ATT * hidden - S_SEEN_SCALE * S_SEEN_KEY * seen
+                             - S_KQ_EXPOSURE * (S_EXPOSURE * exposure + S_QEXP_SCALE * S_QEXPOSURE * q_exposure)
                              - S_PIECE_EXPOSURE * p_exposure
-                             + S_INVIS_SCALE * inv_attack);
+                             + S_INVIS_SCALE * inv_attack
+                             + S_VISION_SCALE * S_VISION_CP * popcnt(vis[c])
+                             + S_PAWN_FOG_SCALE * S_PAWN_FOG_CP * fog_phase * popcnt(w.bb[PAWN] & w.occ[c]));
         }
     }
     return score;
@@ -960,6 +1071,17 @@ FT_API void ft_stats(void* h, long long* out) {
 FT_API void ft_set_endgame(int on) { S_ENDGAME_ON = on != 0; }
 FT_API void ft_set_piece_exposure(double scale) { S_PIECE_EXPOSURE = scale; }
 FT_API void ft_set_kq_exposure(double scale) { S_KQ_EXPOSURE = scale; }
+FT_API void ft_set_queen_exposure(double scale) { S_QEXP_SCALE = scale; }
+FT_API void ft_set_seen_key(double scale) { S_SEEN_SCALE = scale; }
+FT_API void ft_set_vision(double scale) { S_VISION_SCALE = scale; }
+FT_API void ft_set_pawn_fog(double scale) { S_PAWN_FOG_SCALE = scale; }
+FT_API void ft_set_park(void* h, long long cap) { static_cast<Tracker*>(h)->park_cap = cap; }
+FT_API void ft_park_stats(void* h, long long* out) {
+    auto* t = static_cast<Tracker*>(h);
+    out[0] = t->stat_park_groups; out[1] = t->stat_park_merged; out[2] = t->stat_park_dropped;
+    out[3] = t->stat_park_recovered; out[4] = (long long)t->parked.size();
+    out[5] = t->parked.empty() ? 0 : (long long)t->parked.front().v.size();
+}
 FT_API void ft_set_invisible_attack(double scale) { S_INVIS_SCALE = scale; }
 FT_API void ft_set_delta(int on) { S_DELTA_ON = on != 0; }
 FT_API double ft_eval(const unsigned long long* fields, int side, int fog) {

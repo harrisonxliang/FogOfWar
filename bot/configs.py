@@ -91,6 +91,18 @@ class PlannerConfig:
     # 0.7 3.7%, 0.5 1.4%; 70 v11-build games (~2800 moves) 0.7 W 0.6% / B 4.8%, 0.5 0.7% / 7.8%,
     # 0.3 1.0% / 5.7%. Pooled, 0.7 keeps the truth most often (3.1% vs 3.9%) -> Harrison's 0.7.
     tracker_keep_top: float = 0.7
+    # Parked worlds (tracker/cpp): the cap's discards survive in a side tier and rejoin S when
+    # they catch up and S has room; 0 = off. Dec 7 autopsy: 4 of v14's 18 losses had S collapsed
+    # to 1-3 wrong boards. Value = parked-group cap. A/B pending.
+    tracker_park: float = 0
+    # Dec 7 residual-fit terms (boardeval/evaluator.py comments). All A/B pending; 0/1 = off/fitted.
+    vision_term: float = 0.0      # +7 cp per square of vision difference
+    pawn_fog: float = 0.0         # +60 cp per pawn x endgame phase
+    seen_key: float = 1.0         # scale on the 8 cp "key piece inside enemy vision"; fit says ~4
+    queen_exposure: float = 1.0   # scale on the queen exposure part alone (6 cp/square)
+    # Cap on a sampled world's value in the aggregate mean (decide.aggregate win_cap). 0 = off.
+    # Bounds the snipe hunt: with 1500, a 7% king-capture world adds ~105 cp instead of ~7000.
+    win_cap: float = 0.0
     belief_topk_random: float = 128
     belief_temp: float = 1.0   # Dec 4 bisect vs v8: T=3 wins calibration but loses decisions (kernel 4-8 vs 7-5; SF+T1 9-3 vs v8, 9-5-1 vs v12)
     # Breadth control variate (bot/breadth.py): V = V_deep(sample) + breadth *
