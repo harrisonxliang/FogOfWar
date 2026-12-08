@@ -975,3 +975,7 @@ comparison with the previous version's last window.
 Side finding: bot/replay_debug.py does not apply the tracker prior (entry.py does), so every
 replay_debug run reproduces the v14 tracker; irrelevant for the k6lvabhg Qa3 outlier (|S| = 489,
 no cap event, identical set) but worth fixing before using it on v15+ positions at |S| >= 5000.
+Control (v14's 62 games, prior OFF as played vs ON replayed), 76 real hidden-snipe decisions: truth in S
+80% -> 97% (lost games 64% -> 95%), truth in top-k 79% -> 93%, sniper mass median 10.2% -> 14.5%,
+<2%-mass snipes 22% -> 16%. The prior widens sniper awareness. Guard-mode hang risk A/B: 6-6 (fired
+~15 moves per game-side even at P >= 0.9 and >= 250 cp) -> off; the Qa3 outlier stays a one-off.
