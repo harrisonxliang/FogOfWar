@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Lean fog-of-war bot: many possible boards, exact capture outcomes, one explicit
+attitude to risk.
+
+Each move:
+  1. possible boards: the exact tracker's consistent set; draw --roots boards, half
+     weighted by the belief model, half uniform over the whole set (guards the
+     belief model's blind spots); duplicates merged into weights
+  2. for every legal move, on every board: the position after our move with the
+     opponent to move, scored by the C++ capture search + evaluation and converted
+     to win probability (our king capturable = 0, their king captured = 1)
+  3. score each move by CVaR_q over boards: the weighted mean of its worst q share
+     of outcomes. q = 1 is the plain expectation (risk-neutral); small q judges a
+     move by its bad cases (pessimistic). Ties broken by the expectation.
+  4. a move that would repeat a position for the third time is worth a draw (0.5)
+
+Protocol: the arena's (fow / colour base inc / ready / observations / clock).
+
+    python gt/lean.py --risk 0.2 --roots 256
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import chess  # noqa: E402
+import numpy as np  # noqa: E402
+
+OBS_CHARS = frozenset('?-PNBRQKpnbrqk')
+
+
+def cvar(values, weights, q):
+    """Weighted mean of the worst q share of values."""
+    order = np.argsort(values, kind='stable')
+    v, w = values[order], weights[order] / weights.sum()
+    if q >= 1.0:
+        return float(v @ w)
+    cum = np.cumsum(w)
+    take = np.clip(q - (cum - w), 0, w)            # weight of each value inside the tail
+    return float(v @ take / q)
+
+
+def choose(roots, weights, me, legal, q, repeat_draws):
+    from gt.solver import leaf_after_our_move
+    weights = np.asarray(weights, float)
+    best, best_key, table = None, None, {}
+    for m in legal:
+        vals, ws = [], []
+        for b, w in zip(roots, weights):
+            if not b.is_pseudo_legal(m):
+                continue
+            b.push(m)
+            vals.append(leaf_after_our_move(b, me))
+            b.pop()
+            ws.append(w)
+        if not vals:
+            continue
+        vals, ws = np.asarray(vals), np.asarray(ws)
+        mean = float(vals @ ws / ws.sum())
+        risk = cvar(vals, ws, q)
+        if m in repeat_draws:
+            mean = risk = 0.5
+        key = (round(risk, 6), round(mean, 6), m.uci())
+        table[m.uci()] = (risk, mean)
+        if best_key is None or key > best_key:
+            best, best_key = m, key
+    return best, table
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--risk', type=float, default=1.0, help='CVaR share q in (0, 1]; 1 = risk-neutral')
+    ap.add_argument('--roots', type=int, default=256, help='boards drawn per move')
+    ap.add_argument('--uniform', type=float, default=0.5, help='share of boards drawn uniformly')
+    ap.add_argument('--belief', default=str(ROOT / 'belief/B_capmark_int8.onnx'))
+    ap.add_argument('--score-cap', type=int, default=1536)
+    ap.add_argument('--seed', type=int, default=0)
+    args = ap.parse_args()
+
+    if sys.stdin.readline().strip().lower() != 'fow':
+        return
+    header = sys.stdin.readline().split()
+    side = header[0].lower() == 'w'
+    from tracker.cpp_tracker import CppTracker
+    from bot.beliefs import make_weighter
+    from bot.breadth import mixture_boards
+    from referee import FowBoard
+    import gt.solver  # noqa: F401  (load the C++ kernel during init)
+    tracker = CppTracker(side, cap=100_000, seed=args.seed, time_budget=1.5)
+    weighter = make_weighter(args.belief, side)
+    weighter.topk, weighter.topk_random = True, 128
+    rng = np.random.default_rng(args.seed)
+    print('ready', flush=True)
+
+    seen = {}            # (observation, uci) -> times played under that observation
+    last_obs = ''
+    for raw in sys.stdin:
+        line = raw.strip()
+        if len(line) == 64 and set(line) <= OBS_CHARS:
+            last_obs = line
+            tracker.update(line)
+            try:
+                weighter.observe(line)
+            except Exception as error:      # noqa: BLE001  fail open
+                print(f'[lean] belief failed ({error}); uniform from now', file=sys.stderr, flush=True)
+                weighter = None
+            continue
+        try:
+            remaining = float(line)
+        except ValueError:
+            continue
+        t0 = time.monotonic()
+        legal = [m if isinstance(m, chess.Move) else chess.Move.from_uci(str(m)) for m in tracker.legal_moves()]
+        if not legal:
+            return
+        n_roots = args.roots if remaining > 30 else max(16, args.roots // 4)
+        allw = tracker.worlds()
+        worlds, lw = allw, None
+        if weighter is not None and len(allw) > 1:
+            try:
+                worlds, lw, _ = weighter.score_worlds(allw, rng, max_scored=args.score_cap)
+            except Exception as error:      # noqa: BLE001
+                print(f'[lean] scoring failed ({error})', file=sys.stderr, flush=True)
+                worlds, lw = allw, None
+        draws = mixture_boards(worlds, lw, allw, n_roots, args.uniform, rng) if len(allw) > 1 else [allw[0]]
+        cnt = {}
+        for b in draws:
+            cnt.setdefault(b.board_fen(), [b, 0])[1] += 1
+        roots, ws = [], []
+        for b, c in cnt.values():
+            x = FowBoard(b.fen())
+            x.turn = side
+            roots.append(x)
+            ws.append(c)
+        repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
+        move, _ = choose(roots, ws, side, legal, args.risk, repeat_draws)
+        if move is None:
+            move = legal[0]
+        seen[(last_obs, move.uci())] = seen.get((last_obs, move.uci()), 0) + 1
+        tracker.record_move(move)
+        if weighter is not None:
+            weighter.record_move(move.uci())
+        print('move ' + move.uci(), flush=True)
+        print(f'[lean] {move.uci()} roots={len(roots)} S={tracker.size()} {time.monotonic() - t0:.2f}s',
+              file=sys.stderr, flush=True)
+
+
+if __name__ == '__main__':
+    main()
