@@ -937,3 +937,41 @@ v15's tracker held the truth: killtrace (prior on) absent moves 0 / 7 / 0 in the
   scored 1536): a top-k / cap-size problem, not a pricing one.
 Autopsy caveat found tonight: the 'mass on the sniper' in snipeautopsy.py is capmark-only (no
 plausibility prior); the bot's full weights agreed in the cases checked (0.994 vs 0.995).
+
+## Dec 8 — WHY "IMPROVEMENTS" LOOK WORSE: the v15 investigation (user: "lock in")
+Question: v15 (tracker prior) went 8-10-2 in 20 arena games after v14's 38-24; perf 1481 vs 1710.
+Five hypotheses, all tested:
+1. Code: the v14 and v15 ZIP trees differ only in the prior (fowtrack.cpp, cpp_tracker.py,
+   beliefs.log_marginals, entry hook, configs) and the invisible-attack term, which is guarded by a
+   0.0 scale in Python and C++ (inert). Nothing else moved.
+2. Field: 5 of v15's 8 opponents (duck 2050, In Pawn Sight 1787, TUM 1693, Tiger 1491, Beyond
+   Visibility 1381) never played v14. Opponent versions did not change for the shared ones.
+3. Time: prior ON is faster, not slower (v15 black games, 789 updates: total 21.8 s vs 26.6 s;
+   set_prior 4.7 ms per call, 114 calls).
+4. Sniper representation (the mechanism I feared: a model-ordered cap keeps model-likely worlds, the
+   snipers stand where the model does not expect them): snipeautopsy2.py on the SAME 20 v15 games
+   with the prior OFF vs ON gives IDENTICAL numbers - 38 real hidden losses, mass on the sniper
+   median 27.9% / mean 45.9% both, truth in top-k 89% both, <2% mass 21% both; scored-set diversity
+   (entropy 5.28 vs 5.32, distinct placements 45.7 vs 45.3) unchanged. The prior only acts in the 4
+   games that hit the 100k cap, and there it kept the truth (absent moves 17 -> 3 in i2651i30).
+   The prior did not cause the snipes. REJECTED.
+5. Noise + regression to the mean: expected score under the Elo model (our rating before each game
+   vs the opponent's current rating) against actual, over 20-game windows:
+       v14 last 20:  actual 11.0 vs expected 7.0  -> +4.0 games (a hot streak, ~1.8 SE)
+       v15 first 20: actual  9.0 vs expected 10.6 -> -1.6 games (0.7 SE)
+   Elo: v14 +29 over its last 20 games, v15 -11 over 20. The "drop" is v14's streak ending.
+   The same table for every switch since v8 (actual - expected, prev last 20 | new first 20):
+       v8->v9 +3.3 | -1.3 (v9 genuinely bad)     v9->v10 -1.3 | +2.9     v10->v11 +1.0 | +3.5
+       v11->v12 -1.4 | +1.1 (arena v12 = our v13 was NOT worse; reverted on raw W-L)
+       v12->v13 -0.1 | -2.1 (Harrison's bot: real)   v13->v14 -2.1 | +5.2 (hot start)
+       v14->v15 +4.0 | -1.6
+   Pattern: we upload after a hot window and judge the next version against it, on raw W-L, over
+   20 games, against a field that has climbed with our rating. Two of the three "regressions"
+   (arena v12, v15) were not regressions. v9 and Harrison's v13 were.
+Verdict: v15 is not measurably worse than v14; the revert to v14 (made at 20 games) was defensible
+risk management but is not supported by the data. RULE going forward: judge a version only at 40+
+games, by actual - expected under the Elo model and by colour split, never by raw W-L or by
+comparison with the previous version's last window.
+Side finding: bot/replay_debug.py does not apply the tracker prior (entry.py does), so every
+replay_debug run reproduces the v14 tracker; irrelevant for the k6lvabhg Qa3 outlier (|S| = 489,
+no cap event, identical set) but worth fixing before using it on v15+ positions at |S| >= 5000.
