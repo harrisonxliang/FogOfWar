@@ -314,7 +314,7 @@ def wp_scale_for(base, ply):
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
               predictor=None, state=None, danger_index=None,
               eval_config=None, belief_source=None, now=time.monotonic,
-              log_weights=None, extra_penalties=None, ply=0):
+              log_weights=None, extra_penalties=None, ply=0, all_worlds=None):
     """Run one turn. Returns (uci, diagnostics). Never raises for lack of time.
 
     worlds: candidate world boards (the tracker's scored slice, or the stub's
@@ -417,7 +417,23 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     # picture over the FULL scored world set once per move, then correct every
     # round's K-world sample by (B_full - B_sample). Cap the pass by budget.
     bp = None
-    if cfg.breadth > 0.0 and searcher is not None and len(worlds) > 1:
+    if getattr(cfg, 'v15', 0.0) > 0 and searcher is not None and len(worlds) > 1:
+        # v15 risk pass: mixture boards (belief + uniform over the full set),
+        # equal weights; doubles as the breadth control variate's full set.
+        try:
+            from bot.breadth import BreadthPass, sec_per_pair, mixture_boards
+            n = int(cfg.v15_frac * budget_s / (sec_per_pair() * max(1, len(allowed))))
+            n = max(int(cfg.v15_min), min(int(cfg.v15_worlds), n))
+            boards = mixture_boards(worlds, log_weights, all_worlds, n, cfg.v15_mix, rng)
+            bp = BreadthPass(boards, None, allowed, side, max_worlds=n)
+            if not bp.ok:
+                bp = None
+            elif cfg.v15_risk > 0:
+                for mv, dn in zip(bp.moves, bp.down):
+                    penalties[mv] = penalties.get(mv, 0.0) + cfg.v15_risk * float(dn)
+        except Exception:
+            bp = None  # fail-open: v14's breadth pass below
+    if bp is None and cfg.breadth > 0.0 and searcher is not None and len(worlds) > 1:
         try:
             from bot.breadth import BreadthPass, sec_per_pair
             cap = int(cfg.breadth_budget_frac * budget_s

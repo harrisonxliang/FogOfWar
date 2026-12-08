@@ -115,6 +115,39 @@ def weighted_breadth(matrix, weights):
     return b
 
 
+def downside(matrix, weights, cap=1500.0, clip=3000.0):
+    """Per-move mean semideviation E[max(0, mean B - B)] (cp) over the worlds where
+    the move is legal; values clipped to +-clip (king captures) and each world's
+    shortfall capped at `cap`. 0 for moves legal nowhere."""
+    legal = matrix > ILLEGAL / 2
+    w = np.asarray(weights, dtype=np.float64)[None, :] * legal
+    tot = w.sum(axis=1)
+    vals = np.clip(np.where(legal, matrix, 0.0), -clip, clip)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        mean = (vals * w).sum(axis=1) / tot
+        short = np.minimum(np.maximum(0.0, mean[:, None] - vals), cap)
+        d = (short * w).sum(axis=1) / tot
+    d[~np.isfinite(d)] = 0.0
+    return d
+
+
+def mixture_boards(worlds, log_weights, all_worlds, n, mix, rng):
+    """n boards: round((1-mix) n) drawn by belief weight from `worlds`, the rest
+    uniformly from `all_worlds` (falls back to `worlds`). Equal weights."""
+    pool = all_worlds if all_worlds is not None and len(all_worlds) > 0 else worlds
+    n_u = int(round(mix * n))
+    n_b = n - n_u
+    if log_weights is not None:
+        lw = np.asarray(log_weights, dtype=np.float64)
+        p = np.exp(lw - lw.max())
+        p /= p.sum()
+    else:
+        p = None
+    out = [worlds[int(i)] for i in rng.choice(len(worlds), n_b, p=p)] if n_b else []
+    out += [pool[int(i)] for i in rng.choice(len(pool), n_u)] if n_u else []
+    return out
+
+
 class BreadthPass:
     """One per plan_move call: B_full over the scored set computed once, then
     B_sample for each round's picked worlds on demand."""
@@ -149,6 +182,7 @@ class BreadthPass:
         matrix = qsearch_matrix(pack_worlds(boards), len(boards), self.moves_buf,
                                 len(self.moves), side)
         self.b_full = weighted_breadth(matrix, p)
+        self.down = downside(matrix, p)
         self.n_full = len(boards)
         self.seconds = time.perf_counter() - t0
         _note_cost(self.seconds, len(boards) * len(self.moves))

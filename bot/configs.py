@@ -92,6 +92,19 @@ class PlannerConfig:
     breadth: float = 1.0
     breadth_worlds: int = 512
     breadth_budget_frac: float = 0.15
+    # v15 risk pass (value/ diagnostics, Dec 8): the breadth pass's boards are drawn
+    # as a mixture, (1 - v15_mix) by belief weight from the scored slice and v15_mix
+    # uniformly from the tracker's FULL consistent set (covers the belief model's
+    # blind spots; mixture fitted on v14's own picks: 0.6, top teams' 0.3), and each
+    # move pays v15_risk x its downside semideviation over those boards
+    # (E[max(0, mean B - B)], per-world shortfall capped at 15 pawns). Sized to
+    # v15_frac of the move budget, v15_min..v15_worlds boards. v15 = 0 disables.
+    v15: float = 0.0
+    v15_mix: float = 0.5
+    v15_risk: float = 1.0
+    v15_worlds: int = 256
+    v15_min: int = 64
+    v15_frac: float = 0.3
     # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).
