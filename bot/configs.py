@@ -245,6 +245,11 @@ class PlannerConfig:
     #    values proven identical on 320 pairs; Python share per pair 0.45 -> 0.14 ms, transport -1.5 to -2.4 ms
     #    under 2-core contention (the arena box). 0 = python-chess transport (sets FOW_SF_RAW=0 before start).
     sf_raw: float = 1.0
+    # Breadth clip (Dec 8 poisoned-capture autopsy, scratchpad poison/report.md): clip the breadth control
+    #    variate's qsearch values with win_cap / terminal_value like decide.aggregate clips V. Without it B_full
+    #    carries unclipped +100k king-capture worlds (40 mate worlds at 5% mass = +5000 cp added to every column
+    #    of the capture; 3 of the 13 reproduced poisoned queen captures, incl. the two game-losing ones). 0 = off.
+    breadth_clip: float = 0.0
 
 
 METHODS = {

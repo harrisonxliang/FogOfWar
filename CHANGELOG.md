@@ -85,6 +85,8 @@ or differential suites.
 
 | Dec 8 | v18 cand | Search | Stockfish per-pair fast path (bot/sf_search.py; knob sf_raw, 1 = on): plain-board prep replaces set_fen(fen()) (194 -> 4 us), bitboard memo key replaces board_fen (110 -> 0.2 us), synchronous raw UCI transport replaces the python-chess asyncio thread (-1.5 to -2.4 ms per call under 2-core load). Engine command stream + values IDENTICAL on 320 pairs (bot/bench_pairs.py --compare); +16% pairs per turn uncontended, far more under contention. Needs the Linux dry run + a 180+2 A/B (sf_raw 0 ref) | TEST 5 + bench | (this commit) |
 
+| Dec 8 | v18 cand | Choice | Poisoned-capture autopsy (34 queen + 11 rook positions replayed twice at the arena budget, scratchpad poison/report.md): 9 were correct FoW king traps, 12 no longer happen on v17, 6 reproduce. Engine is never the failing link. Dominant mechanism in the game-losing cases: the breadth control variate's B_full carries UNCLIPPED +100k king-capture worlds (40 mate worlds at 5% mass = +5000 cp added to every sampled column of the capture), bypassing win_cap/terminal_value. Fix built: breadth_clip knob clips B_full/B_sample like decide.aggregate (bot/breadth.py clip_breadth); offline replay acceptance + A/B pending. Also seen: 3 positions decided by the 3-world fallback after zero completed rounds (round admission territory) | POS + TEST 3 | (this commit) |
+
 ## v14 release note (Dec 5 build, ZIP SHA-256 199991c7869ed3c6a77f98386bf109b36597a600669b47ad49ed4cd5dc6374be)
 
 Base: v12 (arena label v11: Stockfish-19 per-world hybrid, exact C++ tracker, capmark belief, threat-aware shortlist, breadth control variate, opening + plausibility priors, adaptive engine budget, 7.5 s move cap). Four changes:
