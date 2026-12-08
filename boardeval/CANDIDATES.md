@@ -12,7 +12,9 @@ only the mass the K-sample misses. 180+2 results (12 games each): 5 score_cap 40
 (scratchpad/poison/): the real mechanism was the breadth control variate carrying unclipped king-capture mass ->
 breadth_clip knob built (bot/breadth.py), offline acceptance passed, arena-judged (fires on 1.6% of decisions);
 remaining poisoned captures are belief-weight failures (truth rank 5-119 at top-1 0.25-0.82) = next lever.
-13 per-pair fast path built (bot/sf_search.py, knob sf_raw), 180+2 A/B running. Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
+13 per-pair fast path built (bot/sf_search.py, knob sf_raw), 180+2 A/B running. 9 CLOSED: the recency gain was a
+smoothing artefact (~0.02 nats/position real); the live candidate is opening_alpha 1 -> 5 (+0.19 nats on the same
+metric, tracker-based check pending). The book's balanced-mean statistic is fragile (+6% games flips 3/59 moves). Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
 bot/test_planner_dec8.py, bot/test_opening_book.py, bot/test_round_admission.py, bot/test_timeman.py.
 
 
