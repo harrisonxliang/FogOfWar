@@ -90,7 +90,9 @@ class PlannerConfig:
     # sample for diversity. Truth absent per move: 18 lost v14 arena games (813 moves) off 17.6%,
     # 0.7 3.7%, 0.5 1.4%; 70 v11-build games (~2800 moves) 0.7 W 0.6% / B 4.8%, 0.5 0.7% / 7.8%,
     # 0.3 1.0% / 5.7%. Pooled, 0.7 keeps the truth most often (3.1% vs 3.9%) -> Harrison's 0.7.
-    tracker_keep_top: float = 0.7
+    # Dec 8 (lane B, 187 real cap moments / 35 cap-reaching lost games): 0.85 keeps the truth through a cut
+    # 97.7% vs 97.1% and leaves it absent 1.57% vs 1.92% of moves -> 0.85 (zero code, replay evidence only).
+    tracker_keep_top: float = 0.85
     # Parked worlds (tracker/cpp, v16): the cap's discards survive in a side tier and rejoin S
     # when they catch up and S has room; 0 = off. Value = parked-group cap. Dec 7 autopsy: 4 of
     # v14's 18 losses had S collapsed to 1-3 wrong boards; on those 18 games the true world is
@@ -196,6 +198,47 @@ class PlannerConfig:
     # hypothetical world and picks replies there. bot/opp_view_diffusion.py.
     belief_onnx: str = 'belief/B_capmark_int8.onnx'
     fallback_worlds: int = 3        # worlds for the always-ready PIMC floor
+    # ---- Dec 8 batch (boardeval/CANDIDATES.md). Default = v16 behaviour unless the comment says shipped. ----
+    # 1. Exact belief-based recapture risk (bot/capture_risk.py): 'table' = v16 corpus table; 'exact' = belief
+    #    mass (over the top crisk_worlds scored worlds) of worlds where a HIDDEN enemy piece (king included)
+    #    attacks the landing square after the move; 'mix' = 50/50 of both. Applies to captures, quiet queen
+    #    landings and promotions (queen_risk scales the two non-capture classes; 0 = captures only).
+    capture_risk_mode: str = 'table'
+    crisk_worlds: int = 512
+    queen_risk: float = 1.0
+    # 2. win_cap redesign (decide.aggregate): terminal_value > 0 maps king-capture worlds (v >= 40000) to this
+    #    cp value BEFORE the mean, so "mate in some worlds" stops tying with "quiet +1800" (lane E: at cap 1500
+    #    every move saturates once the position is worth 1500+ everywhere). win_cap still clips the rest.
+    terminal_value: float = 0.0
+    # 3. Conversion mode (bot/conversion.py): belief-weighted material lead >= conv_lead cp switches the turn to
+    #    conv_lam / conv_risk_cap / conv_crisk (x on capture_risk); behind by conv_lead reverses lam/risk_cap
+    #    toward 0.1 / 0.35. 0 = off.
+    conversion_mode: float = 0.0
+    conv_lead: float = 300.0
+    conv_lam: float = 0.35
+    conv_risk_cap: float = 0.15
+    conv_crisk: float = 2.0
+    # 4. Two belief temperatures: the 16-world SAMPLE keeps belief_temp (T=1 wins decisions), the WEIGHTS used
+    #    by aggregate / veto / breadth use belief_temp_weight (T=2-3 wins calibration by +1.0 nats). 0 = same.
+    belief_temp_weight: float = 0.0
+    # 5. Scored-set size (entry --score-cap falls back to this): truth in the scored set 75.5% -> 85.8% at 4096.
+    score_cap: int = 1536
+    # 7/8. Opening book (bot/opening_book.py + belief/opening_book.json): opening_book 1 = one-move book
+    #    (1.d4 / 1...c5 since Dec 8: c5 beats c6 by 0.03-0.10 under every estimator), 2 = observation-keyed
+    #    table to ply book_max_ply with edge >= book_min_edge.
+    book_max_ply: int = 10
+    book_min_edge: float = 0.02
+    # 10. Stockfish-aware round admission (bot/planner.py): predict a round's cost from this turn's ms per
+    #    pair; shrink k / skip to the deep stage when it cannot finish before the deadline. 0 = off.
+    round_admission: float = 0.0
+    # 11. Time manager profile (bot/timeman.py): 'v16' | 'front' (lane D) | 'endgame' (lane E).
+    tm_profile: str = 'v16'
+    # 12. Decision audit line in stderr ([bot] audit ...). SHIPPED on: tooling only, never changes a move.
+    audit: float = 1.0
+    # 15. Anti-repetition when winning: a repeated (observation, move) costs rep_win_tax cp per recurrence
+    #    once our last value exceeds rep_win_value (od1dv534: Qh4-h8-h4 at +600 threw half a point). SHIPPED.
+    rep_win_tax: float = 200.0
+    rep_win_value: float = 300.0
 
 
 METHODS = {

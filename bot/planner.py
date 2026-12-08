@@ -21,6 +21,7 @@ Scoring one (world x, move a) pair:
 """
 from __future__ import annotations
 
+import inspect
 import time
 from pathlib import Path
 import sys
@@ -36,9 +37,36 @@ from boardeval.decide import choose
 from boardeval.evaluator import (PIECE_VALUES, get_eval_config, terminal_score,
                                  threat_overhang)
 from boardeval.reply import mix_with_clairvoyant, rank_moves, to_distribution
-from boardeval.weighting import sample_worlds, veto_weights
+from boardeval.weighting import mixed_probabilities, sample_worlds, veto_weights
 from bot.belief_sources import get_belief_source
 from bot.shortlist import build_shortlist, eval_after_best_reply
+
+# Candidate #2 plumbing (Dec 8): decide.aggregate/choose grow a terminal_value
+# keyword. Detected once so planner.py imports cleanly either side of that
+# landing; with the keyword present cfg.terminal_value always reaches decide.
+_DECIDE_HAS_TERMINAL = 'terminal_value' in inspect.signature(choose).parameters
+
+
+def _decide_kwargs(cfg):
+    """win_cap (+ terminal_value when decide accepts it) for aggregate/choose."""
+    kw = {'win_cap': getattr(cfg, 'win_cap', 0.0)}
+    if _DECIDE_HAS_TERMINAL:
+        kw['terminal_value'] = getattr(cfg, 'terminal_value', 0.0)
+    return kw
+
+
+def format_audit(diag) -> str:
+    """One stderr line from diag['audit'] (candidate #12); '' when absent."""
+    audit = (diag or {}).get('audit') if isinstance(diag, dict) else None
+    if not audit:
+        return ''
+    if 'error' in audit:
+        return f"audit_error={audit['error']}"
+    top = ','.join(f'{uci}:{score}' for uci, score in audit.get('top', []))
+    return (f"top={top} pairs={audit.get('pairs')} deep={audit.get('deep')} "
+            f"k={audit.get('k')} m={audit.get('m')} "
+            f"term={audit.get('term_worlds')}/{audit.get('term_mass')} "
+            f"lw={audit.get('lw')} agglw={audit.get('agglw')}")
 
 
 def _board_key(board):
@@ -295,7 +323,7 @@ def pimc_fallback(worlds, legal_moves, side, cfg, truth_eval, rng,
         return legal_moves[0].uci()
     move, _ = choose([mv.uci() for mv in legal_moves], values,
                      lam=cfg.lam, veto_threshold=cfg.risk_cap,
-                     wp_scale=cfg.wp_scale, win_cap=getattr(cfg, 'win_cap', 0.0))
+                     wp_scale=cfg.wp_scale, **_decide_kwargs(cfg))
     return move
 
 
@@ -314,7 +342,8 @@ def wp_scale_for(base, ply):
 def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
               predictor=None, state=None, danger_index=None,
               eval_config=None, belief_source=None, now=time.monotonic,
-              log_weights=None, extra_penalties=None, ply=0):
+              log_weights=None, extra_penalties=None, ply=0,
+              agg_log_weights=None):
     """Run one turn. Returns (uci, diagnostics). Never raises for lack of time.
 
     worlds: candidate world boards (the tracker's scored slice, or the stub's
@@ -323,7 +352,14 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     log_weights: belief-model scores aligned with `worlds` (bot/beliefs.py);
     they drive selection, aggregation, the fallback's world picks, and the
     risk filter. `now` is injectable for the anytime tests.
+    agg_log_weights (candidate #4, Dec 8): optional second belief temperature,
+    aligned with log_weights. When given, the K-world SAMPLE and the fallback
+    ordering still use log_weights, but the aggregation weights (sample_worlds'
+    agg output and everything derived from it: killers augmentation, deep-stage
+    stage_w), the move_risk veto and the BreadthPass use these instead. None ->
+    bit-identical to the single-temperature path.
     """
+    weight_lw = agg_log_weights if agg_log_weights is not None else log_weights
     if cfg.own_worlds != 'tracker':
         raise NotImplementedError(
             f"method {cfg.method}: own_worlds='{cfg.own_worlds}' needs P1's "
@@ -376,7 +412,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             'risk': {'floor': 0.0, 'allowed': len(legal_moves),
                      'legal': len(legal_moves)}}
     risk_mass, risk_info = move_risk(worlds, legal_moves, side,
-                                     log_weights=log_weights,
+                                     log_weights=weight_lw,
                                      epsilon_veto=cfg.epsilon_veto, rng=rng,
                                      deadline=deadline, now=now)
     killers = risk_info.pop('killers', {})
@@ -424,7 +460,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                       / (sec_per_pair() * max(1, len(allowed))))
             cap = min(cfg.breadth_worlds, cap)
             if cap >= 32 and now() < deadline:
-                bp = BreadthPass(worlds, log_weights, allowed, side, max_worlds=cap)
+                bp = BreadthPass(worlds, weight_lw, allowed, side, max_worlds=cap)
                 if not bp.ok:
                     bp = None
         except Exception:
@@ -442,6 +478,17 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
         return matrix + np.where(mask, corr[:, None], 0.0)
     incumbent = fallback
     last_round = None
+    # Dec 8 (CANDIDATES #10, bot/round_admission.py): predict a round's cost
+    # from this turn's measured ms per pair and shrink/skip rounds that cannot
+    # finish before the deadline; 0 = off (every round admitted as scheduled).
+    admission = float(getattr(cfg, 'round_admission', 0.0) or 0.0)
+    pclock, last_k_full = None, None
+    if admission > 0:
+        try:
+            from bot.round_admission import PairClock, admit_round, MIN_WORLDS
+            pclock = PairClock()
+        except Exception:
+            admission = 0.0
     diag = {'fallback': fallback, 'completed_rounds': 0, 'rounds': [],
             'cpp': searcher is not None,
             'risk': {'floor': floor, 'allowed': len(allowed),
@@ -468,13 +515,38 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
     diag['breadth'] = ({'worlds': bp.n_full, 'ms': round(bp.seconds * 1000)}
                        if bp is not None else None)
 
+    # Candidate #12 audit bookkeeping: (world, move) pairs scored, deep stages
+    # completed, and the FINAL ranking (moves, aggregate scores, V matrix,
+    # weights) that produced the incumbent.
+    counters = {'pairs': 0, 'deep': 0}
+    final = None
+
     for k, m in cfg.widening:
         if now() >= deadline:
             break
+        if admission > 0 and pclock is not None:
+            try:
+                floor = (last_k_full + 1) if (last_k_full is not None and m is None) else MIN_WORLDS
+                dec = admit_round(k, m, len(allowed), pclock.sec_per_pair(0.0057),
+                                  deadline - now(), cfg, k_floor=floor)
+            except Exception:
+                dec = (k, m)
+            if dec is None:
+                diag['rounds'].append({'k': k, 'm': m, 'move': None, 'rejected': 'admission'})
+                break  # straight to the deep schedule on the last completed round
+            k, m = dec
+        round_t0 = now()
         indices, agg_weights, sample_diag = sample_worlds(
             worlds, k, rng, predictor=predictor, state=state,
             epsilon=cfg.epsilon, mode=cfg.selection_mode,
             danger_index=danger_index, log_weights=log_weights)
+        if agg_log_weights is not None:
+            # Two temperatures: same epsilon-mix sample_worlds applies to its
+            # agg output, restricted to the sampled indices and renormalised,
+            # but from the aggregation-temperature scores.
+            p_agg = mixed_probabilities(agg_log_weights, cfg.epsilon)
+            agg_weights = p_agg[indices].astype(np.float64)
+            agg_weights = agg_weights / agg_weights.sum()
         picked = [worlds[i] for i in indices]
 
         if m is None or m >= len(allowed):
@@ -519,16 +591,19 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                                             evals['reply'], evals['truth'],
                                             rng, searcher=searcher,
                                             ply=ply) - penalties[move]
+                counters['pairs'] += 1
             if aborted:
                 break
         if aborted:
             break  # NOTES §5: a partial round is discarded, never adopted
+        if pclock is not None:
+            pclock.note(len(candidates) * len(picked), now() - round_t0)
         values = breadth_correct(values, candidates, picked, agg_weights)
 
         move, choice_diag = choose([mv.uci() for mv in candidates], values,
                                    weights=agg_weights, lam=cfg.lam,
                                    veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff,
-                                   win_cap=getattr(cfg, 'win_cap', 0.0))
+                                   **_decide_kwargs(cfg))
         if choice_diag['all_vetoed'] and len(candidates) < len(allowed):
             # Every candidate died on the sampled worlds while unexamined
             # risk-filtered moves exist: don't adopt this round; the next
@@ -540,6 +615,10 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
         diag['value'] = float(choice_diag['scores'][
             [mv.uci() for mv in candidates].index(move)])
         last_round = (candidates, values, agg_weights, picked, picked_idx)
+        if m is None or m >= len(allowed):
+            last_k_full = k
+        final = ([mv.uci() for mv in candidates], choice_diag['scores'],
+                 values, agg_weights)
         diag['completed_rounds'] += 1
         diag['rounds'].append({
             'k': len(picked), 'm': len(candidates), 'move': move,
@@ -565,7 +644,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             # otherwise the just-chosen incumbent can drop out of the set.
             from boardeval.decide import aggregate
             agg = aggregate(np.asarray(matrix), weights, cfg.lam,
-                            wp_scale=wp_scale_eff, win_cap=getattr(cfg, 'win_cap', 0.0))
+                            wp_scale=wp_scale_eff, **_decide_kwargs(cfg))
             return [moves[int(i)] for i in np.argsort(-agg)]
 
         def stage_worlds(deep_moves):
@@ -617,6 +696,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                         value = score_pair_depth2(world, move, side,
                                                   evals['truth'])
                     deep_values[mi, wi] = value - penalties[move]
+                    counters['pairs'] += 1
                 if aborted:
                     break
             if aborted:
@@ -625,7 +705,7 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             move, choice_diag = choose([mv.uci() for mv in deep], deep_values,
                                        weights=stage_w, lam=cfg.lam,
                                        veto_threshold=cfg.risk_cap, wp_scale=wp_scale_eff,
-                                       win_cap=getattr(cfg, 'win_cap', 0.0))
+                                       **_decide_kwargs(cfg))
             if choice_diag['all_vetoed'] and (incumbent_move is None
                                               or incumbent_move not in deep):
                 # Every deep candidate revealed a king loss and the current
@@ -645,10 +725,49 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
             incumbent_move = next((mv for mv in deep
                                    if mv.uci() == incumbent), incumbent_move)
             diag['completed_rounds'] += 1
+            counters['deep'] += 1
+            final = ([mv.uci() for mv in deep], choice_diag['scores'],
+                     deep_values, stage_w)
             diag['rounds'].append({'deep': depth, 'k': len(stage_picked),
                                    'm': len(deep), 'move': move,
                                    'vetoed': choice_diag['vetoed']})
             ranked = rank_by_choose_aggregate(deep, deep_values, stage_w)
 
     diag['sf'] = searcher.stats() if hasattr(searcher, 'stats') else None
+    if getattr(cfg, 'audit', 1.0) > 0:
+        # Candidate #12: did the belief weights reach the aggregate, and what
+        # did the final ranking look like? Tooling only — never changes a move,
+        # never raises.
+        try:
+            diag['audit'] = _audit(final, incumbent, counters, log_weights,
+                                   agg_log_weights)
+        except Exception as exc:  # pragma: no cover - defensive
+            diag['audit'] = {'error': str(exc)}
     return incumbent, diag
+
+
+def _audit(final, incumbent, counters, log_weights, agg_log_weights):
+    """Build diag['audit'] from the FINAL ranking (last deep stage if any,
+    else the last completed widening round); see format_audit."""
+    audit = {'top': [], 'pairs': int(counters['pairs']),
+             'deep': int(counters['deep']), 'term_worlds': 0,
+             'term_mass': 0.0, 'lw': int(log_weights is not None),
+             'agglw': int(agg_log_weights is not None), 'k': 0, 'm': 0}
+    if final is None:
+        return audit
+    moves, scores, values, weights = final
+    scores = np.asarray(scores, dtype=np.float64)
+    order = np.argsort(-scores)[:5]
+    audit['top'] = [(moves[int(i)],
+                     int(round(float(scores[i]))) if np.isfinite(scores[i])
+                     else None) for i in order]
+    values = np.asarray(values, dtype=np.float64)
+    audit['k'] = int(values.shape[1]) if values.ndim == 2 else 0
+    audit['m'] = len(moves)
+    if incumbent in moves and values.ndim == 2:
+        row = values[moves.index(incumbent)]
+        term = np.abs(row) >= 40000.0
+        audit['term_worlds'] = int(term.sum())
+        w = np.asarray(weights, dtype=np.float64)
+        audit['term_mass'] = round(float(w[term].sum()), 2)
+    return audit

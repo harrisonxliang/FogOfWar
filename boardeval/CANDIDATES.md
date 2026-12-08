@@ -1,4 +1,13 @@
-# Improvement candidates from the Dec 7-8 five-lane sweep (awaiting go-ahead)
+# Improvement candidates from the Dec 7-8 five-lane sweep
+
+**Status (Dec 8, 30-minute build after the go-ahead).** Built behind knobs, all defaults = v16 unless marked
+SHIPPED: 1 (capture_risk_mode), 2 (terminal_value), 3 (conversion_mode), 4 (belief_temp_weight), 5 (score_cap),
+6 keep_top 0.85 SHIPPED, 7 (opening_book 2) + 8 c5 SHIPPED, 10 (round_admission), 11 (tm_profile),
+12 audit line SHIPPED, 15 rep_win_tax SHIPPED. Not built: 9 (needs a corpus download), 13, 14.
+A/Bs at 60+1 vs the tree defaults are queued by scratchpad/queue_dec8.sh (tv2500, tw2, crexact, conv1); 5, 10, 11
+need 180+2. Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
+bot/test_planner_dec8.py, bot/test_opening_book.py, bot/test_round_admission.py, bot/test_timeman.py.
+
 
 Five parallel autopsies of our 97 v14/v15 arena games, the 31k-game corpus and the
 pipeline itself (reports: scratchpad lanes/lane_A..E.md; parent verification in

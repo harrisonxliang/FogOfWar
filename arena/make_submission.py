@@ -61,6 +61,12 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
         shutil.copy(prior, dest / 'belief' / 'opening_prior.npz')
     else:
         print('WARNING: belief/opening_prior.npz missing - opening prior will be OFF', file=sys.stderr)
+    # Dec 8: observation-keyed opening book (bot/opening_book.py; fails open to the one-move book if absent)
+    book = ROOT / 'belief' / 'opening_book.json'
+    if book.exists():
+        shutil.copy(book, dest / 'belief' / 'opening_book.json')
+    else:
+        print('WARNING: belief/opening_book.json missing - deep book falls back to one-move', file=sys.stderr)
     # Stockfish (Dec 3): the official Linux x86-64 universal binary (runtime
     # CPU dispatch) ships at stockfish/stockfish; bot/sf_search.py finds it
     # there first. Missing locally -> we still build, loudly: the bot fails

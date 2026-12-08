@@ -35,6 +35,7 @@ def _normalized_weights(values, weights):
 
 
 WP_SENTINEL = 40_000.0  # |v| beyond this is a decided game (king loss/win), not cp
+TERMINAL = 40_000.0     # v at or above this = we capture the king in that world
 
 
 def to_win_prob(values, scale):
@@ -46,7 +47,8 @@ def to_win_prob(values, scale):
     return np.where(v >= WP_SENTINEL, 1.0, u)
 
 
-def aggregate(values, weights=None, lam=0.0, wp_scale=0.0, win_cap=0.0):
+def aggregate(values, weights=None, lam=0.0, wp_scale=0.0, win_cap=0.0,
+              terminal_value=0.0):
     """values: (n_moves, n_worlds) array -> (n_moves,) scores.
 
     win_cap > 0 (Dec 7): clip each world's value at +win_cap BEFORE the mean.
@@ -55,6 +57,15 @@ def aggregate(values, weights=None, lam=0.0, wp_scale=0.0, win_cap=0.0):
     a certain bishop (arena fd1n9pis: Bc5 into a known queen because the king
     might have stood on c5). King-LOSS worlds and the lam worst-case tilt are
     untouched: paranoia stays, only the hunt's upside is bounded.
+
+    terminal_value > 0 (Dec 8, lane E): a sampled world in which our move
+    captures the king (v >= TERMINAL) is worth exactly terminal_value cp in
+    the mean instead of being clipped to win_cap like any +1500 position.
+    With win_cap alone every move saturates once the position is worth 1500+
+    in all worlds: "quiet +1800" = "mate in 9 of 16 worlds" = 1560 < "shuffle
+    +2200" = 1640. Mapping terminal worlds to 2500 and leaving win_cap for the
+    rest restores the order (mate in 9/16 -> 2060) while a 7% snipe gamble
+    still adds only ~175 cp. King-LOSS worlds stay raw.
 
     wp_scale > 0 (Dec 3): aggregate in WIN-PROBABILITY space and return the
     certainty-equivalent cp (scale * logit of the aggregate). Averaging cp says a
@@ -71,6 +82,8 @@ def aggregate(values, weights=None, lam=0.0, wp_scale=0.0, win_cap=0.0):
         agg = np.clip(agg, 1e-6, 1.0 - 1e-6)
         return wp_scale * np.log(agg / (1.0 - agg))
     vm = np.minimum(v, win_cap) if win_cap and win_cap > 0 else v
+    if terminal_value and terminal_value > 0:
+        vm = np.where(v >= TERMINAL, terminal_value, vm)
     mean = vm @ weights
     worst = v.min(axis=1)
     return (1.0 - lam) * mean + lam * worst
@@ -102,14 +115,16 @@ def veto_mass_full_s(danger_flags, log_weights=None, epsilon_veto=0.5):
 
 
 def choose(moves, values, weights=None, lam=0.0, veto_threshold=0.0,
-           loss_threshold=LOSS_SCORE, wp_scale=0.0, win_cap=0.0):
+           loss_threshold=LOSS_SCORE, wp_scale=0.0, win_cap=0.0,
+           terminal_value=0.0):
     """Returns (move, diagnostics). Never returns None if `moves` is nonempty.
 
     veto_threshold: max tolerated probability mass of king-losing worlds.
     loss_threshold: the "loses the king" score floor (LOSS_SCORE for cp
     evaluators, LOSS_SCORE_TANH for tanh_eval).
     """
-    scores = aggregate(values, weights, lam, wp_scale=wp_scale, win_cap=win_cap)
+    scores = aggregate(values, weights, lam, wp_scale=wp_scale, win_cap=win_cap,
+                       terminal_value=terminal_value)
     mass = losing_mass(values, weights, loss_threshold)
     allowed = mass <= veto_threshold
     diagnostics = {'scores': scores, 'losing_mass': mass,

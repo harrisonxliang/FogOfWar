@@ -166,8 +166,8 @@ def main():
                              'missing file = weighting off (uniform)')
     parser.add_argument('--no-belief', action='store_true',
                         help='force weighting off (the uniform ablation)')
-    parser.add_argument('--score-cap', type=int, default=1536,
-                        help='max worlds scored by the belief model per turn')
+    parser.add_argument('--score-cap', type=int, default=None,
+                        help='max worlds scored by the belief model per turn (default cfg.score_cap)')
     parser.add_argument('--stockfish', default='auto',
                         help="Stockfish binary path, 'auto' (ZIP root stockfish/, "
                              "third_party/, PATH) or 'off' (handcrafted kernel only)")
@@ -187,7 +187,10 @@ def main():
     overrides = {}
     for item in args.cfg:
         key, _, val = item.partition('=')
-        overrides[key.strip()] = float(val)   # --cfg sweeps numeric dials only
+        try:
+            overrides[key.strip()] = float(val)   # numeric dials (bot/sweep.py)
+        except ValueError:
+            overrides[key.strip()] = val.strip()  # Dec 8: string knobs (capture_risk_mode, tm_profile)
     # Method C's opponent model uses the same belief ONNX we weight with.
     overrides.setdefault('belief_onnx', args.belief)
     if args.stockfish != 'off':
@@ -195,8 +198,13 @@ def main():
         overrides.setdefault('sf_path', args.stockfish)
     cfg = for_method(args.method, **overrides)
     print(f"[bot] cfg: tracker_prior={getattr(cfg, 'tracker_prior', 0)} keep_top={getattr(cfg, 'tracker_keep_top', 0)} "
-          f"tracker_park={int(getattr(cfg, 'tracker_park', 0) or 0)} win_cap={int(getattr(cfg, 'win_cap', 0) or 0)}",
-          file=sys.stderr, flush=True)  # v16: proof in the arena stderr of which knobs are live
+          f"tracker_park={int(getattr(cfg, 'tracker_park', 0) or 0)} win_cap={int(getattr(cfg, 'win_cap', 0) or 0)} "
+          f"terminal={int(getattr(cfg, 'terminal_value', 0) or 0)} crisk={getattr(cfg, 'capture_risk_mode', 'table')}/{getattr(cfg, 'capture_risk', 0)} "
+          f"conv={getattr(cfg, 'conversion_mode', 0)} Tw={getattr(cfg, 'belief_temp_weight', 0)} score_cap={args.score_cap or getattr(cfg, 'score_cap', 1536)} "
+          f"book={getattr(cfg, 'opening_book', 0)} admit={getattr(cfg, 'round_admission', 0)} tm={getattr(cfg, 'tm_profile', 'v16')} "
+          f"rep_win={int(getattr(cfg, 'rep_win_tax', 0) or 0)}",
+          file=sys.stderr, flush=True)  # v16/v17: proof in the arena stderr of which knobs are live
+    score_cap = int(args.score_cap or getattr(cfg, 'score_cap', 1536) or 1536)
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base),
                            park=int(getattr(cfg, 'tracker_park', 0) or 0))
@@ -270,28 +278,50 @@ def main():
             try:
                 started = time.monotonic()
                 worlds, log_weights, belief_info = weighter.score_worlds(
-                    worlds, rng, max_scored=args.score_cap)
+                    worlds, rng, max_scored=score_cap)
                 belief_info['score_s'] = time.monotonic() - started
             except Exception as error:  # fail open: never cost the move
                 print(f'[bot] world scoring failed ({error}); uniform this turn',
                       file=sys.stderr, flush=True)
                 worlds, log_weights = tracker.worlds(), None
+        plies_played = 2 * our_move_count + (0 if side else 1)
+        # Two belief temperatures (Dec 8, CANDIDATES #4): the K-world SAMPLE
+        # keeps belief_temp (T=1 wins decisions); the weights that reach the
+        # aggregate / veto / breadth use belief_temp_weight (T=2-3 wins
+        # calibration by +1 nat on 3228 decisions). Both get the same
+        # plausibility and opening-prior terms. 0 = one array, as before.
+        t_w = float(getattr(cfg, 'belief_temp_weight', 0.0) or 0.0)
+        agg_log_weights = None
+        if log_weights is not None and t_w > 0 and t_w != cfg.belief_temp:
+            agg_log_weights = np.asarray(log_weights, dtype=float) / t_w
         if log_weights is not None and cfg.belief_temp != 1.0:
             # Calibrated temperature (configs.belief_temp): the raw capmark
             # weights are overconfident on real replays.
             log_weights = np.asarray(log_weights, dtype=float) / cfg.belief_temp
-        if log_weights is not None and cfg.plaus_temp > 0:
-            log_weights = add_plausibility(log_weights, worlds, side, cfg)
-        if cfg.opening_prior > 0 and len(worlds) > 1:
-            from bot.opening_prior import add_opening_prior
-            plies_played = 2 * our_move_count + (0 if side else 1)
-            base = (log_weights if log_weights is not None
-                    else np.zeros(len(worlds)))
-            log_weights = add_opening_prior(base, worlds, plies_played,
-                                            cfg.opening_alpha)
+
+        def finish_weights(lw):
+            if lw is not None and cfg.plaus_temp > 0:
+                lw = add_plausibility(lw, worlds, side, cfg)
+            if cfg.opening_prior > 0 and len(worlds) > 1:
+                from bot.opening_prior import add_opening_prior
+                base = lw if lw is not None else np.zeros(len(worlds))
+                lw = add_opening_prior(base, worlds, plies_played, cfg.opening_alpha)
+            return lw
+        log_weights = finish_weights(log_weights)
+        if agg_log_weights is not None:
+            agg_log_weights = finish_weights(agg_log_weights)
         score_seconds = belief_info.get('score_s', 0.0)
-        budget = max(0.1, min(budget_for(remaining, increment)
-                              - tracker_seconds - score_seconds,
+        tm_profile = getattr(cfg, 'tm_profile', 'v16') or 'v16'
+        if tm_profile != 'v16':
+            try:  # Dec 8 (CANDIDATES #11): lane D 'front' / lane E 'endgame' schedules
+                from bot.timeman import budget_for as budget_for_profile
+                move_budget = budget_for_profile(remaining, increment, plies_played, tm_profile, MOVE_CAP)
+            except Exception as error:
+                print(f'[bot] timeman failed ({error}); v16 schedule', file=sys.stderr, flush=True)
+                move_budget = budget_for(remaining, increment)
+        else:
+            move_budget = budget_for(remaining, increment)
+        budget = max(0.1, min(move_budget - tracker_seconds - score_seconds,
                               0.5 * remaining))
         if our_move_count < 5:
             # Opening cap: arena logs showed 10-13 s burned per move on plies
@@ -325,17 +355,46 @@ def main():
         # repetition, which the tracker cannot see. Replaying a move we
         # already played under the IDENTICAL observation is how our shuffle
         # cycles manifest — tax each recurrence harder than the last.
+        # Dec 8 (CANDIDATES #15): when clearly WINNING a repetition throws half
+        # a point (od1dv534: Qh4-h8-h4 at +600), so the tax is rep_win_tax per
+        # recurrence instead of 70.
+        winning = last_value > float(getattr(cfg, 'rep_win_value', 300.0) or 300.0)
+        rep_tax = (float(getattr(cfg, 'rep_win_tax', 0.0) or 0.0) if winning else 0.0) or 70.0
         for mv in legal:
             seen = repeat_counts.get((last_observation, mv.uci()), 0)
             if seen:
                 extra[mv] = (-70.0 * seen if losing
-                             else max(extra.get(mv, 0.0), 70.0 * seen))
+                             else max(extra.get(mv, 0.0), rep_tax * seen))
         # Fog SEE hedge for captures (Dec 4, bot/capture_risk.py): P(hidden
         # recapture | destination exposure in OUR observation) x capturer value.
-        if cfg.capture_risk > 0:
+        # Conversion mode (Dec 8, CANDIDATES #3): the belief-weighted material
+        # lead picks this turn's risk appetite (lam / risk_cap / capture_risk).
+        cfg_turn = cfg
+        if float(getattr(cfg, 'conversion_mode', 0.0) or 0.0) > 0:
             try:
-                from bot.capture_risk import capture_risk_penalties
-                crisk = capture_risk_penalties(last_observation, side, legal, worlds, cfg.capture_risk)
+                from bot.conversion import apply_conversion, describe as describe_conv, material_lead
+                lead = material_lead(worlds, agg_log_weights if agg_log_weights is not None else log_weights, side)
+                cfg_turn = apply_conversion(cfg, lead)
+                note = describe_conv(lead, cfg, cfg_turn)
+                if note:
+                    print('[bot] ' + note, file=sys.stderr, flush=True)
+            except Exception as error:
+                print(f'[bot] conversion failed ({error})', file=sys.stderr, flush=True)
+                cfg_turn = cfg
+        if cfg_turn.capture_risk > 0:
+            try:
+                mode = getattr(cfg_turn, 'capture_risk_mode', 'table') or 'table'
+                if mode != 'table':
+                    # Dec 8 (CANDIDATES #1): belief mass of a HIDDEN attacker on the
+                    # landing square over the top scored worlds, instead of the
+                    # exposure table that carries no information in our games.
+                    from bot.capture_risk import risk_penalties
+                    crisk = risk_penalties(last_observation, side, legal, worlds,
+                                           agg_log_weights if agg_log_weights is not None else log_weights,
+                                           cfg_turn)
+                else:
+                    from bot.capture_risk import capture_risk_penalties
+                    crisk = capture_risk_penalties(last_observation, side, legal, worlds, cfg_turn.capture_risk)
                 for mv, cp in crisk.items():
                     extra[mv] = extra.get(mv, 0.0) + cp
                 big = [f'{mv.uci()}-{cp:.0f}' for mv, cp in crisk.items() if cp >= 100]
@@ -346,19 +405,40 @@ def main():
         # One-move opening book (Dec 4, corpus): every 1900+ bot opens 1.d4;
         # as black 1...c6 scores 72% vs e4 / 56% vs d4 for 1800+ players while
         # our 1...Nf6 went 25% / 36% in arena v12 (black 5-11-2). Arena-only.
+        # Dec 8 (CANDIDATES #7/#8, bot/opening_book.py): observation-keyed
+        # table to ply book_max_ply when opening_book >= 2; the one-move book
+        # (1.d4 / 1...c5) at 1. Fail-open to the inline one-move book.
         book = None
-        if cfg.opening_book > 0 and our_move_count == 0:
-            want = 'd2d4' if side else 'c7c6'
-            book = next((mv for mv in legal if mv.uci() == want), None)
+        if cfg.opening_book > 0:
+            try:
+                from bot.opening_book import book_move
+                book = book_move(plies_played + 1, last_observation, legal, side, cfg)
+            except Exception as error:
+                print(f'[bot] opening book failed ({error})', file=sys.stderr, flush=True)
+                book = None
+                if our_move_count == 0:
+                    want = 'd2d4' if side else 'c7c5'
+                    book = next((mv for mv in legal if mv.uci() == want), None)
         if book is not None:
-            uci, diag = book.uci(), {'book': want, 'completed_rounds': 0, 'value': 0.0}
-            print(f'[bot] book {uci}', file=sys.stderr, flush=True)
+            uci, diag = book.uci(), {'book': book.uci(), 'completed_rounds': 0, 'value': 0.0}
+            print(f'[bot] book {uci} k={plies_played + 1}', file=sys.stderr, flush=True)
         else:
+            plan_kwargs = {}
+            if agg_log_weights is not None:
+                plan_kwargs['agg_log_weights'] = agg_log_weights
             uci, diag = plan_move(
-                worlds, legal, side, cfg, budget, rng,
+                worlds, legal, side, cfg_turn, budget, rng,
                 danger_index=0 if tracker.danger() else None,
                 log_weights=log_weights, extra_penalties=extra,
-                ply=getattr(weighter, 'ply', our_move_count * 2))
+                ply=getattr(weighter, 'ply', our_move_count * 2), **plan_kwargs)
+            if float(getattr(cfg, 'audit', 0.0) or 0.0) > 0:
+                try:  # Dec 8 (CANDIDATES #12): one line that shows what reached the aggregate
+                    from bot.planner import format_audit
+                    line = format_audit(diag)
+                    if line:
+                        print('[bot] audit ' + line, file=sys.stderr, flush=True)
+                except Exception:
+                    pass
         # The move goes on the wire BEFORE bookkeeping (audit #3): at low
         # clock, record_move on a 100k-world set must not cost the game.
         print('move ' + uci, flush=True)
