@@ -25,10 +25,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 PY = str(ROOT / '.venv/bin/python')
 BELIEF = str(ROOT / 'belief/B_capmark_int8.onnx')
+WORKTREES = Path('/tmp/claude-1000/s/398233321973/scratchpad/wt')
+OLD = {'v11': 'a4e7981', 'v8': 'd75f2ba'}   # git worktree add --detach WORKTREES/<ref> <ref>
 
 
 def bot_argv(name: str):
-    """lean_q<NN>[_r<roots>] | v14 | baseline | random"""
+    """lean_q<NN>[_r<roots>] | v14 | v14N | v11 | v8 | baseline | random"""
     if name.startswith('lean_q'):
         parts = name.split('_')
         q = int(parts[1][1:]) / 100.0
@@ -39,6 +41,14 @@ def bot_argv(name: str):
         return argv
     if name == 'v14':
         return [PY, str(ROOT / 'bot/entry.py'), '--belief', BELIEF, '--method', 'A']
+    if name == 'v14N':      # same engine, method N opponent model (naive belief, beta 0.5)
+        return [PY, str(ROOT / 'bot/entry.py'), '--belief', BELIEF, '--method', 'N']
+    if name in OLD:         # frozen older versions in their own worktrees
+        wt = WORKTREES / OLD[name]
+        argv = [PY, str(wt / 'bot/entry.py'), '--belief', BELIEF, '--method', 'A']
+        if name != 'v8':    # v8 predates Stockfish; v11 needs the untracked binary
+            argv += ['--stockfish', str(ROOT / 'third_party/stockfish/linux/stockfish')]
+        return argv
     if name == 'baseline':
         return [PY, str(ROOT / 'baseline.py')]
     if name == 'random':

@@ -21,6 +21,7 @@ Protocol: the arena's (fow / colour base inc / ready / observations / clock).
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -45,28 +46,44 @@ def cvar(values, weights, q):
     return float(v @ take / q)
 
 
+def leaf(z, me):
+    """(win probability for us, opponent's best capture gain in pawns) after our move."""
+    from gt.solver import wp, KING
+    from bot.cpp_search import cpp_search, cpp_eval
+    if z.king(not me) is None:
+        return 1.0, 0.0
+    if z.king(me) is None:
+        return 0.0, 15.0
+    q = cpp_search(z, not me, 0)
+    if q >= KING:
+        return 0.0, 15.0
+    return float(wp(-q)), max(0.0, (q - cpp_eval(z, not me, False)) / 100.0)
+
+
 def choose(roots, weights, me, legal, q, repeat_draws):
-    from gt.solver import leaf_after_our_move
+    """Best move by (CVaR_q, mean). table[uci] = (cvar, mean, share of boards where the
+    opponent then wins >= 2 pawns or our king)."""
     weights = np.asarray(weights, float)
     best, best_key, table = None, None, {}
     for m in legal:
-        vals, ws = [], []
+        vals, gains, ws = [], [], []
         for b, w in zip(roots, weights):
             if not b.is_pseudo_legal(m):
                 continue
             b.push(m)
-            vals.append(leaf_after_our_move(b, me))
+            v, g = leaf(b, me)
             b.pop()
-            ws.append(w)
+            vals.append(v); gains.append(g); ws.append(w)
         if not vals:
             continue
         vals, ws = np.asarray(vals), np.asarray(ws)
         mean = float(vals @ ws / ws.sum())
         risk = cvar(vals, ws, q)
+        danger = float((np.asarray(gains) >= 2) @ ws / ws.sum())
         if m in repeat_draws:
             mean = risk = 0.5
         key = (round(risk, 6), round(mean, 6), m.uci())
-        table[m.uci()] = (risk, mean)
+        table[m.uci()] = (round(risk, 4), round(mean, 4), round(danger, 3))
         if best_key is None or key > best_key:
             best, best_key = m, key
     return best, table
@@ -138,7 +155,7 @@ def main():
             roots.append(x)
             ws.append(c)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
-        move, _ = choose(roots, ws, side, legal, args.risk, repeat_draws)
+        move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
         if move is None:
             move = legal[0]
         seen[(last_obs, move.uci())] = seen.get((last_obs, move.uci()), 0) + 1
@@ -146,7 +163,8 @@ def main():
         if weighter is not None:
             weighter.record_move(move.uci())
         print('move ' + move.uci(), flush=True)
-        print(f'[lean] {move.uci()} roots={len(roots)} S={tracker.size()} {time.monotonic() - t0:.2f}s',
+        print('[lean-json] ' + json.dumps({'move': move.uci(), 'roots': len(roots), 'S': tracker.size(),
+                                           'secs': round(time.monotonic() - t0, 2), 'table': table}),
               file=sys.stderr, flush=True)
 
 
