@@ -4,8 +4,10 @@
 SHIPPED: 1 (capture_risk_mode), 2 (terminal_value), 3 (conversion_mode), 4 (belief_temp_weight), 5 (score_cap),
 6 keep_top 0.85 SHIPPED, 7 (opening_book 2) + 8 c5 SHIPPED, 10 (round_admission), 11 (tm_profile),
 12 audit line SHIPPED, 15 rep_win_tax SHIPPED. Not built: 9 (needs a corpus download), 13, 14.
-A/Bs at 60+1 vs the tree defaults are queued by scratchpad/queue_dec8.sh (tv2500, tw2, crexact, conv1); 5, 10, 11
-need 180+2. Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
+A/B results (60+1, 12 games each unless pooled): 2 terminal_value 2500 15-9 pooled -> SHIPPED (v17); 3 conversion
+12-11-1 pooled -> off; 4 T_w 2 5-7 -> off; 1 exact risk 4-8 (over-fires: >= 100 cp on 83% of turns, median 399 cp;
+quiet queen landings double-count the per-world search), captures-only 5-7 -> off pending a redesign that charges
+only the mass the K-sample misses. 5, 10, 11 run at 180+2 (scratchpad/queue_dec8c.sh). Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
 bot/test_planner_dec8.py, bot/test_opening_book.py, bot/test_round_admission.py, bot/test_timeman.py.
 
 

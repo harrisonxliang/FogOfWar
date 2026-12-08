@@ -209,7 +209,8 @@ class PlannerConfig:
     # 2. win_cap redesign (decide.aggregate): terminal_value > 0 maps king-capture worlds (v >= 40000) to this
     #    cp value BEFORE the mean, so "mate in some worlds" stops tying with "quiet +1800" (lane E: at cap 1500
     #    every move saturates once the position is worth 1500+ everywhere). win_cap still clips the rest.
-    terminal_value: float = 0.0
+    #    AB 60+1 vs the tree defaults: 7-5 and 8-4 (15-9 pooled, W 7-5 / B 8-4) -> SHIPS Dec 8 (v17).
+    terminal_value: float = 2500.0
     # 3. Conversion mode (bot/conversion.py): belief-weighted material lead >= conv_lead cp switches the turn to
     #    conv_lam / conv_risk_cap / conv_crisk (x on capture_risk); behind by conv_lead reverses lam/risk_cap
     #    toward 0.1 / 0.35. 0 = off.
