@@ -26,3 +26,19 @@ def test_off_is_identity():
     m = np.array([[100000.0, 1800.0, -50.0]])
     assert np.array_equal(clip_breadth(m), m)
     assert np.allclose(weighted_breadth(m, np.ones(3) / 3), weighted_breadth(m, np.ones(3) / 3, 0.0, 0.0))
+
+
+def test_breadth_pass_epsilon_measure():
+    # BreadthPass with epsilon mixes B_full's weights like the sampler; without it, pure softmax.
+    import chess
+    from bot.breadth import BreadthPass, available
+    if not available():
+        return
+    worlds = [chess.Board(), chess.Board('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2')]
+    moves = list(worlds[0].legal_moves)[:4]
+    lw = np.array([0.0, -5.0])
+    a = BreadthPass(worlds, lw, moves, True, max_worlds=16)
+    b = BreadthPass(worlds, lw, moves, True, max_worlds=16, epsilon=0.3)
+    if a.ok and b.ok:
+        # the second world gets weight ~0.15 with the mix vs ~0.007 without
+        assert not np.allclose(a.b_full, b.b_full) or np.allclose(a.b_full, a.b_full[0])

@@ -139,7 +139,7 @@ class BreadthPass:
     B_sample for each round's picked worlds on demand."""
 
     def __init__(self, worlds, log_weights, moves, side, max_worlds=1536,
-                 win_cap=0.0, terminal_value=0.0):
+                 win_cap=0.0, terminal_value=0.0, epsilon=0.0):
         self.ok = False
         self.win_cap, self.terminal_value = win_cap, terminal_value
         self.n_full = 0
@@ -153,6 +153,13 @@ class BreadthPass:
             lw = np.asarray(log_weights, dtype=np.float64)
             p = np.exp(lw - lw.max())
             p /= p.sum()
+            if epsilon and epsilon > 0:
+                # Dec 8: B_full under the SAME epsilon-mixed measure the K-sample
+                # is drawn from (B_sample uses agg_weights = that measure
+                # restricted to the sample). Pure softmax here vs mixed there
+                # made (B_full - B_sample) a weight-mismatch term: on a 6-world
+                # set with 3 king-capture worlds it was (0.25-0.31) x 100k cp.
+                p = (1.0 - epsilon) * p + epsilon / n
         else:
             p = np.full(n, 1.0 / n)
         if n > max_worlds:
