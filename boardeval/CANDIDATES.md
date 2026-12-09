@@ -10,7 +10,7 @@ quiet queen landings double-count the per-world search), captures-only 5-7 -> of
 only the mass the K-sample misses. 180+2 results (12 games each): 5 score_cap 4096 8-3-1 (confirmation run queued);
 10 round_admission 4-7-1, with 11 'front' 4-8, with 11 'endgame' 6-6 -> 10 and 11 off. Poisoned-capture autopsy
 (scratchpad/poison/): the real mechanism was the breadth control variate carrying unclipped king-capture mass ->
-breadth_clip knob built (bot/breadth.py), offline acceptance passed, arena-judged (fires on 1.6% of decisions);
+breadth_clip knob built (bot/breadth.py), offline acceptance passed, but 60+1 A/Bs 19-27-2 pooled over four runs -> OFF;
 remaining poisoned captures are belief-weight failures (truth rank 5-119 at top-1 0.25-0.82) = next lever.
 13 per-pair fast path built (bot/sf_search.py, knob sf_raw), 180+2 A/B running. 9 CLOSED: the recency gain was a
 smoothing artefact (~0.02 nats/position real); the live candidate is opening_alpha 1 -> 5 (+0.19 nats on the same
