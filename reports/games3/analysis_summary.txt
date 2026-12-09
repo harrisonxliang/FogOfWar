@@ -1,0 +1,67 @@
+== 60 games of lean_q20_r512
+  vs baseline    4.0/4   median 52 plies   W: King capturable 4
+  vs random      4.0/4   median 34 plies   W: King capturable 4
+  vs v11         8.0/12  median 80 plies   W: King capturable 8, L: King capturable 4
+  vs v14         8.5/16  median 69 plies   W: King capturable 8, L: King capturable 7, D: Threefold repetition 1
+  vs v14N        6.5/12  median 87 plies   W: King capturable 5, L: King capturable 4, D: Threefold repetition 3
+  vs v8          9.0/12  median 109 plies   W: King capturable 9, L: King capturable 3
+
+== 2373 decisions: ok 2224 (93.7%), missed gain 61 (2.6%), avoidable 31 (1.3%), later loss 29 (1.2%), unavoidable 28 (1.2%)
+
+== avoidable losses (31): why, by what the bot knew about the move it played
+   saw it, gambled   14   walked into   6 / failed to react   8   a move safe on its own boards existed: 3   material lost (true net) 71
+   saw it, likely    10   walked into   6 / failed to react   4   a move safe on its own boards existed: 4   material lost (true net) 39
+   didn't know        6   walked into   3 / failed to react   3   a move safe on its own boards existed: 6   material lost (true net) 32
+   no log             1   walked into   0 / failed to react   1   a move safe on its own boards existed: 0   material lost (true net) 14
+
+== missed gains (61): thought it was a trap 34, preferred another move 27   (material left on the table 233)
+
+== later losses (29): material lost within 4 plies after a move that was fine at 2 plies; total 83 (overlapping windows)
+
+== lost and drawn games: the decisive moment (largest material drop over the next 4 plies after our move)
+   lean_q20_r512__v11__2.json                   white King capturable        move   1 g1f3 swing +0  [ok]  material at end +5
+   lean_q20_r512__v14N__0.json                  white Threefold repetition   move  43 d2f4 swing -1  [ok]  material at end +8
+   lean_q20_r512__v14N__10.json                 white Threefold repetition   move  15 c1e3 swing -1  [ok]  material at end +5
+   lean_q20_r512__v14N__2.json                  white King capturable        move  14 c3e4 swing -5  [later loss]  material at end +0
+   lean_q20_r512__v14N__6.json                  white King capturable        move   9 a2a1 swing -1  [ok]  material at end -1
+   lean_q20_r512__v14N__8.json                  white Threefold repetition   move   1 g1f3 swing +0  [ok]  material at end +3
+   lean_q20_r512__v14__0.json                   white Threefold repetition   move   1 g1f3 swing +0  [ok]  material at end +26
+   lean_q20_r512__v8__8.json                    white King capturable        move  61 a5a6 swing -9  [later loss]  material at end -3
+   v11__lean_q20_r512__1.json                   black King capturable        move   1 g8f6 swing +0  [ok]  material at end +0
+   v11__lean_q20_r512__5.json                   black King capturable        move   1 g8f6 swing +0  [ok]  material at end +0
+   v11__lean_q20_r512__9.json                   black King capturable        move  17 c6d4 swing -1  [ok]  material at end +1
+   v14N__lean_q20_r512__11.json                 black King capturable        move   1 g8f6 swing +0  [ok]  material at end +4
+   v14N__lean_q20_r512__3.json                  black King capturable        move  35 h7h8 swing -1  [ok]  material at end +1
+   v14__lean_q20_r512__1.json                   black King capturable        move  20 h8h7 swing -2  [unavoidable]  material at end +2
+   v14__lean_q20_r512__11.json                  black King capturable        move   1 g8f6 swing +0  [ok]  material at end +0
+   v14__lean_q20_r512__15.json                  black King capturable        move  35 d5f3 swing -2  [later loss]  material at end +15
+   v14__lean_q20_r512__3.json                   black King capturable        move   1 g8f6 swing +0  [ok]  material at end +2
+   v14__lean_q20_r512__5.json                   black King capturable        move  18 d7e8 swing -6  [later loss]  material at end -2
+   v14__lean_q20_r512__7.json                   black King capturable        move   1 g8f6 swing +0  [ok]  material at end +9
+   v14__lean_q20_r512__9.json                   black King capturable        move   9 c5e4 swing -2  [later loss]  material at end -2
+   v8__lean_q20_r512__3.json                    black King capturable        move  30 d5d1 swing -4  [unavoidable]  material at end -5
+   v8__lean_q20_r512__9.json                    black King capturable        move  17 a8b8 swing -3  [later loss]  material at end -2
+
+== king captured in 18 games: our last move, its danger on our boards
+   lean_q20_r512__v11__2.json                   move  32 g1f1  danger on its boards 37%  safest option 18%  states 1670
+   lean_q20_r512__v14N__2.json                  move  29 g2e4  danger on its boards nan%  safest option nan%  states None
+   lean_q20_r512__v14N__6.json                  move  23 h1h4  danger on its boards nan%  safest option nan%  states None
+   lean_q20_r512__v8__8.json                    move  70 c2a3  danger on its boards nan%  safest option nan%  states None
+   v11__lean_q20_r512__1.json                   move  11 h8h7  danger on its boards 100%  safest option 100%  states 1076
+   v11__lean_q20_r512__5.json                   move   9 h8h7  danger on its boards 100%  safest option 100%  states 12
+   v11__lean_q20_r512__9.json                   move  52 f8f7  danger on its boards 7%  safest option 7%  states 17348
+   v14N__lean_q20_r512__11.json                 move  22 e5d4  danger on its boards 0%  safest option 0%  states 2
+   v14N__lean_q20_r512__3.json                  move  49 b7a7  danger on its boards nan%  safest option nan%  states None
+   v14__lean_q20_r512__1.json                   move  25 f6h5  danger on its boards 95%  safest option 87%  states 20
+   v14__lean_q20_r512__11.json                  move  10 h8h7  danger on its boards 100%  safest option 100%  states 568
+   v14__lean_q20_r512__15.json                  move  38 f8g8  danger on its boards 88%  safest option 88%  states 1
+   v14__lean_q20_r512__3.json                   move  13 h8h7  danger on its boards nan%  safest option nan%  states None
+   v14__lean_q20_r512__5.json                   move  25 h7g5  danger on its boards 18%  safest option 18%  states 49
+   v14__lean_q20_r512__7.json                   move  22 d7e8  danger on its boards 12%  safest option 12%  states 88
+   v14__lean_q20_r512__9.json                   move  16 a5a4  danger on its boards nan%  safest option nan%  states None
+   v8__lean_q20_r512__3.json                    move  62 f8e7  danger on its boards 76%  safest option 74%  states 1
+   v8__lean_q20_r512__9.json                    move  25 b7a6  danger on its boards 12%  safest option 12%  states 5682
+
+== examples of avoidable losses (most material first)
+
+   seconds per move: median 1.34, 95th pct 4.55, max 82.7
