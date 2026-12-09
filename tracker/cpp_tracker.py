@@ -198,6 +198,20 @@ class CppTracker:
         self.stats['sizes'].append(self.size())
         self.stats['times'].append(time.perf_counter() - started)
 
+    def set_prior(self, logp=None, random_share: float = 0.25) -> None:
+        """Belief-guided cap for the next updates: logp = (64, 7) log-probabilities of
+        {empty, enemy P N B R Q K} per square (python-chess squares); None = uniform cap."""
+        if not hasattr(self.lib, 'ft_set_prior'):
+            return
+        self.lib.ft_set_prior.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double), ctypes.c_double]
+        self.lib.ft_set_prior.restype = None
+        if logp is None:
+            self.lib.ft_set_prior(self.handle, None, 0.0)
+            return
+        import numpy as np
+        arr = np.ascontiguousarray(np.asarray(logp, dtype=np.float64).reshape(64 * 7))
+        self.lib.ft_set_prior(self.handle, arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), float(random_share))
+
     def legal_moves(self):
         return self.obs.legal_moves()
 

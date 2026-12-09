@@ -1,0 +1,9 @@
+23 games, 806 decisions replayed uncapped; set > 100k at 87; usable (full set known, real board in it) 78; replay truncated at 9
+  set size where trimming: median 414,800, quartiles 193,883 - 961,746, max 2,240,391
+  real board's percentile by belief score (0 = top): median 0.025; top 10% 74%, top half 96%, bottom 10% 0%
+  survive one trim to 100k, uniform : mean 33.4%  (median 24.1%; lost for sure in 0%)
+  survive one trim to 100k, toprand : mean 84.2%  (median 100.0%; lost for sure in 0%)
+  survive one trim to 100k, top     : mean 89.7%  (median 100.0%; lost for sure in 10%)
+    n in (100,000, 300,000]:  30 decisions; uniform 62.5%, top+random 97.7%, top 100.0%
+    n in (300,000, 1,000,000]:  30 decisions; uniform 20.1%, top+random 80.9%, top 90.0%
+    n in (1,000,000, 1,000,000,000]:  18 decisions; uniform 7.0%, top+random 67.3%, top 72.2%

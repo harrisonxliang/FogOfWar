@@ -140,6 +140,11 @@ class CapmarkWeighter:
     def record_move(self, uci: str) -> None:
         self.tracker.own_move(uci)
 
+    def log_marginals(self) -> np.ndarray:
+        """[64, 7] log-probabilities {empty, enemy P..K} per original square for the
+        current view (the tracker's belief-guided cap uses them)."""
+        return np.log(np.maximum(self.belief.marginals(self.tracker.features()), 1e-12))
+
     def score_boards(self, boards) -> np.ndarray:
         view = self.tracker.features()
         probs = self.belief.marginals(view)  # [64, 7], original squares

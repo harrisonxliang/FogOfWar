@@ -263,7 +263,37 @@ def choose_staged(roots, weights, me, legal, q, repeat_draws, stages, rng, max_n
     return chess.Move.from_uci(best), first, info
 
 
-def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64,
+def diverse_subset(boards, weights, side, k):
+    """k representative boards (scenario reduction / weighted facility location).
+    Similarity of two boards = number of opponent pieces on the same square with the same type.
+    Greedily picks the board that most raises sum_j w_j * max_{i in S} sim(i, j), then gives each
+    pick the weight of the boards closest to it, so total belief mass is kept and rare piece
+    placements are still represented (with their own small weight)."""
+    n = len(boards)
+    w = np.asarray(weights, float)
+    if n <= k:
+        return list(range(n)), list(w)
+    X = np.zeros((n, 64 * 6), np.float32)
+    for i, b in enumerate(boards):
+        for s, pc in b.piece_map().items():
+            if pc.color != side:
+                X[i, s * 6 + pc.piece_type - 1] = 1.0
+    sim = X @ X.T                                       # n x n shared placements
+    cur = np.full(n, -1.0)
+    picks = []
+    for _ in range(k):
+        gain = (np.maximum(sim - cur[None, :], 0.0) * w[None, :]).sum(axis=1)
+        gain[picks] = -1.0
+        c = int(np.argmax(gain))
+        picks.append(c)
+        cur = np.maximum(cur, sim[c])
+    assign = np.argmax(sim[picks], axis=0)               # nearest pick for every board (picks win ties to themselves)
+    assign[picks] = np.arange(len(picks))
+    mass = np.bincount(assign, weights=w, minlength=len(picks))
+    return picks, list(mass)
+
+
+def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
                  rng=None, q=1.0):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
@@ -282,11 +312,14 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
         cand = [m for m in cand if m.uci() in keep]
     if n_boards and n_boards < len(roots):
         rng = rng or np.random.default_rng(seed)
-        wa = np.asarray(weights, float)
-        cnt = {}
-        for i in rng.choice(len(roots), size=n_boards, p=wa / wa.sum()):
-            cnt[int(i)] = cnt.get(int(i), 0) + 1
-        idx = sorted(cnt); boards = [roots[i] for i in idx]; w = [float(cnt[i]) for i in idx]
+        if diverse:
+            idx, w = diverse_subset(roots, weights, me, n_boards); boards = [roots[i] for i in idx]
+        else:
+            wa = np.asarray(weights, float)
+            cnt = {}
+            for i in rng.choice(len(roots), size=n_boards, p=wa / wa.sum()):
+                cnt[int(i)] = cnt.get(int(i), 0) + 1
+            idx = sorted(cnt); boards = [roots[i] for i in idx]; w = [float(cnt[i]) for i in idx]
     fixed = {m.uci(): 0.5 for m in repeat_draws}
     r = gtcfr(boards, w, me, cand, root_fixed=fixed, seconds=seconds, leaf_depth=leaf_depth,
               explore=explore, seed=seed)
@@ -363,11 +396,15 @@ def main():
                     help="decision-level deepening, e.g. '0:all:all,3:12:128,5:4:64' (depth:top moves:boards); "
                          "empty = the one-pass leaf below")
     ap.add_argument('--max-nodes', type=int, default=0, help='node cap per board and stage (0 = none)')
+    ap.add_argument('--prior-cap', type=float, default=0.0,
+                    help='share of the tracker cap kept by belief score, the rest uniform (0 = uniform cap, old rule)')
     ap.add_argument('--solver', default='', help="'gtcfr' = growing-tree equilibrium search (gt/gtcfr.py)")
     ap.add_argument('--gt-secs', type=float, default=6.0, help='gtcfr: most seconds per move')
     ap.add_argument('--gt-leaf-depth', type=int, default=2, help='gtcfr: kernel search depth at the leaves')
     ap.add_argument('--gt-explore', type=float, default=0.25, help='gtcfr: exploration share of tree growth')
     ap.add_argument('--gt-top', type=int, default=8, help='gtcfr: moves given to the tree (0 = all)')
+    ap.add_argument('--gt-diverse', action='store_true',
+                    help='gtcfr: pick the tree boards by weighted coverage of opponent placements (else draw by weight)')
     ap.add_argument('--gt-boards', type=int, default=64, help='gtcfr: boards in the tree, drawn by weight (0 = all)')
     ap.add_argument('--deep-top', type=int, default=6, help='moves re-checked by the 2-ply king-threat pass (0 = off)')
     ap.add_argument('--deep-boards', type=int, default=64)
@@ -404,14 +441,18 @@ def main():
         line = raw.strip()
         if len(line) == 64 and set(line) <= OBS_CHARS:
             last_obs = line
+            if weighter is not None:
+                try:
+                    weighter.observe(line)
+                    if args.prior_cap > 0:      # the tracker's cap keeps the most believed boards
+                        tracker.set_prior(weighter.log_marginals(), 1.0 - args.prior_cap)
+                except Exception as error:      # noqa: BLE001  fail open
+                    print(f'[lean] belief failed ({error}); uniform from now', file=sys.stderr, flush=True)
+                    weighter = None
+                    tracker.set_prior(None)
             tracker.update(line)
             if relax is not None:
                 relax.update(line)
-            try:
-                weighter.observe(line)
-            except Exception as error:      # noqa: BLE001  fail open
-                print(f'[lean] belief failed ({error}); uniform from now', file=sys.stderr, flush=True)
-                weighter = None
             continue
         try:
             remaining = float(line)
@@ -431,8 +472,8 @@ def main():
         if args.solver == 'gtcfr' and remaining > 20:
             secs = min(args.gt_secs, max(0.3, remaining / 25.0))
             move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
-                                           args.gt_explore, int(rng.integers(1 << 31)), args.gt_top, args.gt_boards, rng,
-                                           args.risk)
+                                           args.gt_explore, int(rng.integers(1 << 31)), top=args.gt_top,
+                                           n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':

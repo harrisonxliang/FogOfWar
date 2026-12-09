@@ -49,6 +49,10 @@ def bot_argv(name: str):
                 argv += ['--solver', 'gtcfr', '--gt-secs', p[1:]]
             elif p.startswith('L') and p[1:].isdigit():     # gtcfr leaf depth
                 argv += ['--gt-leaf-depth', p[1:]]
+            elif p == 'dv':                                  # diverse tree boards
+                argv += ['--gt-diverse']
+            elif p.startswith('k') and p[1:].isdigit():     # belief-guided tracker cap: share kept by score (%)
+                argv += ['--prior-cap', str(int(p[1:]) / 100.0)]
         return argv
     if name == 'v14':
         return [PY, str(ROOT / 'bot/entry.py'), '--belief', BELIEF, '--method', 'A']

@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
 CAND = None
+PRIOR = 0.0
 
 
 def opp_set(b, side):
@@ -39,7 +40,7 @@ def run(path):
     from tracker.cpp_tracker import CppTracker
     from bot.beliefs import make_weighter
     from gt.relax_tracker import RelaxStream
-    from gt.lean import make_roots, visible_check
+    from gt.lean import make_roots, visible_check, diverse_subset
     g = json.loads(Path(path).read_text()); side = g['white_name'] == CAND
     key = 'white' if side else 'black'; fr = g['frames']
     tb = FowBoard(); boards = [tb.copy(stack=False)]
@@ -49,7 +50,10 @@ def run(path):
     W = make_weighter(str(ROOT / 'belief/B_capmark_int8.onnx'), side); W.topk, W.topk_random = True, 128
     rows, prev = [], False
     for p in range(len(fr) - 1):
-        obs = fr[p][key]; tr.update(obs); rt.update(obs); W.observe(obs)
+        obs = fr[p][key]; W.observe(obs)
+        if PRIOR > 0:
+            tr.set_prior(W.log_marginals(), 1.0 - PRIOR)
+        tr.update(obs); rt.update(obs)
         if boards[p].turn != side:
             continue
         b = boards[p]; mv = chess.Move.from_uci(fr[p + 1]['move'])
@@ -63,12 +67,14 @@ def run(path):
             cnt[int(i)] = cnt.get(int(i), 0) + 1
         miss = np.array([len(truth - opp_set(r, side)) for r in roots])
         tree = sorted(cnt)
+        div, _ = diverse_subset(roots, ws, side, 64)
         rows.append({'mv': p // 2 + 1, 'S': tr.size(), 'exact': bool(tr.exact), 'in_set': in_set,
                      'in_roots': bool((miss == 0).any() and any(r.board_fen() == fen for r in roots)),
                      'in_tree': any(roots[i].board_fen() == fen for i in tree),
                      'w_true': float(sum(wi for r, wi in zip(roots, w) if r.board_fen() == fen)),
                      'chance': min(1.0, 512 / max(1, tr.size())), 'n_roots': len(roots),
                      'miss_roots': int(miss.min()), 'miss_tree': int(min(miss[i] for i in tree)),
+                     'miss_div': int(min(miss[i] for i in div)), 'in_div': any(roots[i].board_fen() == fen for i in div),
                      'wmiss': float(miss @ w), 'n_opp': len(truth), 'relaxed': info['relaxed']})
         prev = visible_check(obs, side)
         tr.record_move(mv); rt.record_move(mv); W.record_move(mv.uci())
@@ -79,17 +85,20 @@ def main():
     global CAND
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('dir'); ap.add_argument('--candidate', required=True); ap.add_argument('--jobs', type=int, default=3)
+    ap.add_argument('--prior-cap', type=float, default=0.0, help='belief-guided tracker cap (as lean --prior-cap)')
+    ap.add_argument('--out', default='coverage_check.json')
+    global PRIOR
     args = ap.parse_args()
-    CAND = args.candidate
+    CAND = args.candidate; PRIOR = args.prior_cap
     files = sorted(str(f) for f in Path(args.dir).glob('*__*__*.json') if CAND in f.name)
     with Pool(args.jobs) as pool:
         res = pool.map(run, files)
-    out = Path(args.dir) / 'coverage_check.json'
+    out = Path(args.dir) / args.out
     json.dump(res, open(out, 'w'))
     R = [r for _, rs in res for r in rs]
     print(f'{len(res)} games, {len(R)} decisions')
     hdr = f"{'moves':>8} {'n':>4} {'set med':>8} {'in set':>7} {'in 512':>7} {'uniform':>8} {'in 64':>6} {'true wt':>8} " \
-          f"{'closest<=1':>10} {'closest64<=1':>12} {'typical miss':>12} {'opp pcs':>7}"
+          f"{'closest<=1':>10} {'closest64<=1':>12} {'div64<=1':>9} {'div64 in':>8} {'typical miss':>12} {'opp pcs':>7}"
     print(hdr)
     for lo, hi in ((1, 10), (11, 20), (21, 30), (31, 40), (41, 60), (61, 999), (1, 999)):
         X = [r for r in R if lo <= r['mv'] <= hi]
@@ -100,6 +109,7 @@ def main():
         print(f"{lab:>8} {len(X):4d} {np.median([r['S'] for r in X]):8.0f} {m('in_set'):7.0%} {m('in_roots'):7.0%} "
               f"{m('chance'):8.0%} {m('in_tree'):6.0%} {m('w_true'):8.3f} "
               f"{np.mean([r['miss_roots'] <= 1 for r in X]):10.0%} {np.mean([r['miss_tree'] <= 1 for r in X]):12.0%} "
+              f"{np.mean([r['miss_div'] <= 1 for r in X]):9.0%} {m('in_div'):8.0%} "
               f"{m('wmiss'):12.2f} {m('n_opp'):7.1f}")
 
 

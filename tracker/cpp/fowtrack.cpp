@@ -356,9 +356,46 @@ struct Tracker {
         return true;
     }
 
+    // Belief-guided cap (Dec 9): log p(class | square) from the belief model's per-square
+    // marginals for the CURRENT observation (64 x 7: empty, enemy P N B R Q K; python-chess
+    // squares). When set, the cap keeps the (1 - prior_random) share of `limit` with the
+    // highest sum over enemy pieces of log p(piece) - log p(empty) (the weighter's score
+    // up to a constant), and fills the rest uniformly from the remainder (diversity: a wrong
+    // model must not remove the truth for good). Unset: uniform random subset (old rule).
+    std::vector<double> prior;
+    double prior_random = 0.25;
+    double prior_score(const World& w) const {
+        double sc = 0;
+        const u64 them = w.occ[!side];
+        for (int t = 0; t < 6; t++)
+            for (u64 b = w.bb[t] & them; b; b &= b - 1) {
+                const int q = lsb(b);
+                sc += prior[q * 7 + t + 1] - prior[q * 7];
+            }
+        return sc;
+    }
+
     void cap_in_place(std::vector<World>& v, long long limit) {
         if (limit <= 0 || (long long)v.size() <= limit) return;
         stat_capped++;
+        if (!prior.empty()) {
+            const size_t n = v.size();
+            std::vector<std::pair<double, size_t>> sc(n);
+            for (size_t i = 0; i < n; i++) sc[i] = {prior_score(v[i]), i};
+            const long long top = std::max(0LL, std::min(limit, (long long)std::llround(limit * (1.0 - prior_random))));
+            std::nth_element(sc.begin(), sc.begin() + top, sc.end(),
+                             [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) { return a.first > b.first; });
+            std::vector<World> out;
+            out.reserve((size_t)limit);
+            for (long long i = 0; i < top; i++) out.push_back(v[sc[(size_t)i].second]);
+            for (long long i = top; i < limit; i++) {        // uniform from the rest
+                std::uniform_int_distribution<long long> d(i, (long long)n - 1);
+                std::swap(sc[(size_t)i], sc[(size_t)d(rng)]);
+                out.push_back(v[sc[(size_t)i].second]);
+            }
+            v.swap(out);
+            return;
+        }
         for (long long i = 0; i < limit; i++) {
             std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
             std::swap(v[i], v[d(rng)]);
@@ -1082,6 +1119,13 @@ FT_API long long ft_dump(void* h, unsigned long long* out, long long n) {
     return count;
 }
 FT_API long long ft_danger_index(void* h) { return static_cast<Tracker*>(h)->danger_index(); }
+// Belief-guided cap: logp = 64 x 7 log-probabilities (NULL = back to the uniform cap).
+FT_API void ft_set_prior(void* h, const double* logp, double random_share) {
+    Tracker* t = static_cast<Tracker*>(h);
+    if (!logp) { t->prior.clear(); return; }
+    t->prior.assign(logp, logp + 64 * 7);
+    t->prior_random = random_share;
+}
 FT_API long long ft_rebuild(void* h, double budget_s, long long beam) { return static_cast<Tracker*>(h)->rebuild(budget_s, beam); }
 FT_API void ft_set_single(void* h, const unsigned long long* in) {
     auto* t = static_cast<Tracker*>(h);
