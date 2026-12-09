@@ -103,6 +103,23 @@ def visible_check(obs, side):
     return k is not None and b.is_attacked_by(not side, k)
 
 
+def template_from_obs(obs, side, ref):
+    """A board holding exactly our pieces as observed (the tracker's board may be a wrong
+    guess after a fallback); our castling rights from `ref` if trusted, else from home squares."""
+    from referee import FowBoard
+    b = FowBoard(); b.clear()
+    for sq, ch in enumerate(obs):
+        if ch not in '?-' and ch.isupper() == side:
+            b.set_piece_at(sq, chess.Piece.from_symbol(ch))
+    b.turn = side
+    if ref is not None:
+        b.castling_rights = ref.castling_rights & b.occupied_co[side]
+    else:
+        b.castling_rights = chess.BB_CORNERS
+        b.castling_rights = b.clean_castling_rights() & b.occupied_co[side]
+    return b
+
+
 def in_check(board, side):
     k = board.king(side)
     return k is not None and board.is_attacked_by(not side, k)
@@ -124,13 +141,21 @@ def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_shar
         except Exception as error:      # noqa: BLE001
             print(f'[lean] scoring failed ({error})', file=sys.stderr, flush=True)
             worlds, lw = allw, None
-    n_rel = int(round(relax_share * n_roots)) if (relax is not None and not tracker.exact) else 0
+    from referee import observation
+    w0 = FowBoard(allw[0].fen()); w0.turn = side
+    junk = observation(w0, side) != obs     # tracker fell back to a guessed board that contradicts what we see
+    n_rel = 0
+    if relax is not None:
+        n_rel = n_roots if junk else (int(round(relax_share * n_roots)) if not tracker.exact else 0)
     rel = []
     if n_rel:
-        template = FowBoard(allw[0].fen()); template.turn = side
-        rel = relax.sample(n_rel, rng, template, obs)
-    n_ex = n_roots - len(rel)
-    draws = mixture_boards(worlds, lw, allw, n_ex, uniform, rng) if len(allw) > 1 else [allw[0]] * max(1, n_ex)
+        rel = relax.sample(n_rel, rng, template_from_obs(obs, side, None if junk else w0), obs)
+    if junk and rel:
+        draws = []
+        n_ex = 0
+    else:
+        n_ex = n_roots - len(rel)
+        draws = mixture_boards(worlds, lw, allw, n_ex, uniform, rng) if len(allw) > 1 else [allw[0]] * max(1, n_ex)
     cnt = {}
     for b in list(draws) + rel:
         cnt.setdefault(b.board_fen(), [b, 0])[1] += 1
@@ -140,7 +165,7 @@ def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_shar
         if in_check(x, side):              # the opponent's last move gave check on this board
             c *= check_mult; n_chk += 1
         roots.append(x); ws.append(c)
-    return roots, ws, {'relaxed': len(rel), 'check_boards': n_chk}
+    return roots, ws, {'relaxed': len(rel), 'check_boards': n_chk, 'junk': junk}
 
 
 def main():

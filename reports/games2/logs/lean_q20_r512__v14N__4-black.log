@@ -1,0 +1,16 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] eval: stockfish (Stockfish 19, 614ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] book c7c6
+[bot] ply move=c7c6 rounds=0 cpp=0 clock=180.0 worlds=20 tracker=0.00s S_after=20 scored=20 risk_floor=0.000 allowed=?/?  
+[bot] ply move=d7d5 rounds=1 cpp=1 clock=182.0 worlds=358 tracker=0.00s S_after=358 scored=358 risk_floor=0.000 allowed=21/21 sf calls=464 hits=50 fb=0 2113ms nps=265k x0.25 breadth=214w/14ms
+[bot] ply move=g8f6 rounds=1 cpp=1 clock=180.9 worlds=137 tracker=0.00s S_after=137 scored=137 risk_floor=0.000 allowed=28/28 sf calls=398 hits=5 fb=0 1972ms nps=227k x0.25 breadth=137w/17ms
+[bot] ply move=d8a5 rounds=1 cpp=1 clock=179.9 worlds=1536 tracker=0.00s S_after=1918 scored=1536/topk risk_floor=0.000 allowed=30/30 sf calls=422 hits=21 fb=0 1724ms nps=355k x0.31 breadth=461w/64ms
+[bot] crisk a5c3-130
+[bot] ply move=b8a6 rounds=1 cpp=1 clock=178.7 worlds=114 tracker=0.00s S_after=114 scored=114 risk_floor=0.000 allowed=34/34 sf calls=428 hits=7 fb=0 1805ms nps=358k x0.31 breadth=114w/37ms
+[bot] crisk a5c3-130
+[bot] ply move=a6b4 rounds=2 cpp=1 clock=177.6 worlds=1171 tracker=0.00s S_after=1171 scored=1171 risk_floor=0.000 allowed=35/35 sf calls=1365 hits=2 fb=0 5045ms nps=569k x0.50 breadth=512w/279ms
+[bot] ply move=c8f5 rounds=1 cpp=1 clock=172.0 worlds=1536 tracker=0.01s S_after=5832 scored=1536/topk risk_floor=0.000 allowed=35/35 sf calls=1337 hits=6 fb=0 5150ms nps=376k x0.33 breadth=512w/282ms
+[bot] ply move=f5c2 rounds=1 cpp=1 clock=166.4 worlds=1536 tracker=0.06s S_after=29086 scored=1536/topk risk_floor=0.000 allowed=42/42 sf calls=1311 hits=0 fb=0 4838ms nps=367k x0.32 breadth=512w/490ms
+[bot] ply move=f6e4 rounds=2 cpp=1 clock=160.7 worlds=131 tracker=0.00s S_after=131 scored=131 risk_floor=0.000 allowed=33/33 sf calls=1466 hits=0 fb=0 5596ms nps=367k x0.32 breadth=131w/100ms
+[bot] ply move=b4a2 rounds=1 cpp=1 clock=155.2 worlds=50 tracker=0.00s S_after=50 scored=50 risk_floor=0.000 allowed=38/38 sf calls=1441 hits=1 fb=0 5377ms nps=418k x0.37 breadth=50w/66ms

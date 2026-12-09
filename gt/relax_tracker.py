@@ -254,15 +254,17 @@ class RelaxStream(RelaxTracker):
         self.observe(obs)
         self.n_obs += 1
 
-    def sample(self, n, rng, template, obs, tries=40):
+    def sample(self, n, rng, template, obs, tries=40, budget=1.5):
         """Up to n full boards: our pieces and rights from `template` (a board with our
         side to move), opponent pieces drawn from the tokens, kept only if they give
         exactly the current observation and their king is not capturable by us."""
+        import time
         from referee import observation, FowBoard
         out = []
         toks = sorted(self.tokens, key=lambda t: len(t[1]))
-        for _ in range(n * tries):
-            if len(out) >= n:
+        deadline = time.monotonic() + budget
+        for i in range(n * tries):
+            if len(out) >= n or ((i & 31) == 0 and time.monotonic() > deadline):
                 break
             b = FowBoard(template.fen())
             for sq, pc in list(b.piece_map().items()):

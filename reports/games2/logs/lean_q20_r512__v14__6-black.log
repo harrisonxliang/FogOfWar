@@ -1,0 +1,37 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] eval: stockfish (Stockfish 19, 1628ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] book c7c6
+[bot] ply move=c7c6 rounds=0 cpp=0 clock=180.0 worlds=20 tracker=0.00s S_after=20 scored=20 risk_floor=0.000 allowed=?/?  
+[bot] ply move=g8f6 rounds=2 cpp=1 clock=181.9 worlds=358 tracker=0.00s S_after=358 scored=358 risk_floor=0.000 allowed=21/21 sf calls=286 hits=128 fb=0 2369ms nps=182k x0.25 breadth=214w/12ms
+[bot] ply move=d7d5 rounds=2 cpp=1 clock=180.8 worlds=1536 tracker=0.00s S_after=2575 scored=1536/topk risk_floor=0.000 allowed=23/23 sf calls=192 hits=82 fb=0 1997ms nps=174k x0.25 breadth=355w/64ms
+[bot] ply move=b8a6 rounds=1 cpp=1 clock=179.6 worlds=1536 tracker=0.00s S_after=2931 scored=1536/topk risk_floor=0.000 allowed=30/30 sf calls=252 hits=9 fb=0 1539ms nps=361k x0.32 breadth=461w/88ms
+[bot] ply move=b7b5 rounds=0 cpp=1 clock=178.2 worlds=1536 tracker=0.06s S_after=15214 scored=1536/topk risk_floor=0.000 allowed=31/31 sf calls=55 hits=0 fb=0 435ms nps=121k x0.25 breadth=512w/338ms
+[bot] ply move=d8b6 rounds=2 cpp=1 clock=176.7 worlds=1536 tracker=0.00s S_after=1895 scored=1536/topk risk_floor=0.000 allowed=31/31 sf calls=612 hits=49 fb=0 5415ms nps=94k x0.25 breadth=512w/317ms
+[bot] crisk b6a6-115 b6d4-115 b6b2-115
+[bot] ply move=b6d8 rounds=2 cpp=1 clock=171.0 worlds=1437 tracker=0.00s S_after=1437 scored=1437 risk_floor=0.000 allowed=35/35 sf calls=533 hits=106 fb=0 5009ms nps=144k x0.25 breadth=512w/326ms
+[bot] ply move=e8d7 rounds=3 cpp=1 clock=165.1 worlds=1536 tracker=0.03s S_after=14934 scored=1536/topk risk_floor=0.000 allowed=27/27 sf calls=637 hits=242 fb=0 5323ms nps=179k x0.25 breadth=512w/177ms
+[bot] ply move=d7e8 rounds=3 cpp=1 clock=159.3 worlds=1536 tracker=0.79s S_after=100000 scored=1536/topk risk_floor=0.000 allowed=24/24 sf calls=622 hits=54 fb=0 5197ms nps=130k x0.25 breadth=512w/194ms
+[bot] ply move=h7h6 rounds=2 cpp=1 clock=153.8 worlds=1536 tracker=1.71s S_after=100000 scored=1536/topk risk_floor=0.000 allowed=27/27 sf calls=535 hits=99 fb=0 3782ms nps=137k x0.25 breadth=512w/164ms
+[bot] ply move=c8a6 rounds=2 cpp=1 clock=148.3 worlds=1536 tracker=1.84s S_after=100000 scored=1536/topk risk_floor=0.000 allowed=28/28 sf calls=610 hits=86 fb=0 4102ms nps=172k x0.25 breadth=512w/238ms
+[bot] ply move=d8b8 rounds=3 cpp=1 clock=142.8 worlds=1536 tracker=0.06s S_after=28542 scored=1536/topk risk_floor=0.000 allowed=24/24 sf calls=649 hits=216 fb=0 5311ms nps=126k x0.25 breadth=512w/479ms
+[bot] crisk b8b3-115
+[bot] ply move=e7e5 rounds=2 cpp=1 clock=137.2 worlds=1536 tracker=0.00s S_after=1670 scored=1536/topk risk_floor=0.000 allowed=31/31 sf calls=529 hits=92 fb=0 5383ms nps=65k x0.25 breadth=512w/290ms
+[bot] crisk b8e5-115 b8b3-115
+[bot] ply move=h6h5 rounds=2 cpp=1 clock=131.7 worlds=1214 tracker=0.00s S_after=1214 scored=1214 risk_floor=0.000 allowed=33/33 sf calls=488 hits=19 fb=0 4337ms nps=251k x0.25 breadth=512w/925ms
+[bot] crisk b8b3-115
+[bot] ply move=e8d8 rounds=3 cpp=1 clock=126.1 worlds=1214 tracker=0.00s S_after=1214 scored=1214 risk_floor=0.000 allowed=30/31 sf calls=608 hits=218 fb=0 5420ms nps=157k x0.25 breadth=512w/631ms
+[bot] crisk b8b3-115
+[bot] ply move=f8c5 rounds=2 cpp=1 clock=120.6 worlds=1214 tracker=0.00s S_after=1214 scored=1214 risk_floor=0.000 allowed=32/32 sf calls=417 hits=68 fb=0 4028ms nps=153k x0.25 breadth=512w/1902ms
+[bot] crisk b8b3-115
+[bot] ply move=d8c7 rounds=5 cpp=1 clock=115.1 worlds=1044 tracker=0.00s S_after=1044 scored=1044 risk_floor=0.000 allowed=4/30 sf calls=430 hits=40 fb=0 6265ms nps=378k x0.33 breadth=512w/463ms
+[bot] ply move=a8b8 rounds=6 cpp=1 clock=109.5 worlds=261 tracker=0.00s S_after=261 scored=261 risk_floor=0.000 allowed=3/21 sf calls=374 hits=42 fb=0 7041ms nps=416k x0.36 breadth=261w/16ms
+[bot] ply move=f7f5 rounds=3 cpp=1 clock=104.0 worlds=283 tracker=0.00s S_after=283 scored=283 risk_floor=0.000 allowed=21/23 sf calls=837 hits=222 fb=0 5948ms nps=146k x0.25 breadth=283w/214ms
+[bot] ply move=b8b7 rounds=7 cpp=1 clock=98.5 worlds=110 tracker=0.00s S_after=110 scored=110 risk_floor=0.000 allowed=3/20 sf calls=403 hits=45 fb=0 6899ms nps=253k x0.25 breadth=110w/4ms
+[bot] crisk b7a7-133
+[bot] ply move=b7a7 rounds=6 cpp=1 clock=93.1 worlds=58 tracker=0.00s S_after=58 scored=58 risk_floor=0.000 allowed=6/13 sf calls=495 hits=162 fb=0 6746ms nps=249k x0.25 breadth=58w/7ms
+[bot] ply move=c7d8 rounds=7 cpp=1 clock=87.6 worlds=1 tracker=0.00s S_after=1 scored=0 risk_floor=0.000 allowed=3/8 sf calls=8 hits=6 fb=0 58ms nps=511k x0.45 
+[bot] ply move=d5d4 rounds=7 cpp=1 clock=89.6 worlds=1 tracker=0.00s S_after=1 scored=0 risk_floor=0.000 allowed=3/6 sf calls=20 hits=0 fb=0 172ms nps=242k x0.25 
+[bot] ply move=d8c8 rounds=7 cpp=1 clock=91.3 worlds=1 tracker=0.00s S_after=1 scored=0 risk_floor=0.000 allowed=3/5 sf calls=14 hits=0 fb=0 73ms nps=431k x0.38 
+[bot] ply move=c8d8 rounds=7 cpp=1 clock=93.2 worlds=31 tracker=0.00s S_after=31 scored=31 risk_floor=0.151 allowed=3/5 sf calls=219 hits=2 fb=0 1583ms nps=171k x0.25 breadth=31w/1ms
+[bot] ply move=d8d7 rounds=7 cpp=1 clock=93.4 worlds=550 tracker=0.00s S_after=550 scored=550 risk_floor=0.291 allowed=3/5 sf calls=307 hits=7 fb=0 2823ms nps=278k x0.25 breadth=512w/9ms
