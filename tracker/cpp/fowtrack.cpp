@@ -1222,9 +1222,11 @@ FT_API void ft_qsearch_batch(const unsigned long long* fields, long long n_world
 // best response, initial leaf value (mean over boards). stats: nodes, our sets, expanded
 // sets, CFR iterations, leaf evaluations, simulations, max ply, leaf search nodes,
 // root moves illegal on a board, deepest expanded set, set expansions skipped (cost).
+// out_board (optional, n_moves x n_boards): per-board value against their best response.
 FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, long long n_boards, int side,
                     const signed char* moves, long long n_moves, const double* root_fixed, const double* params,
-                    double* out_sigma, double* out_q, double* out_qbr, double* out_leaf, long long* stats) {
+                    double* out_sigma, double* out_q, double* out_qbr, double* out_leaf, long long* stats,
+                    double* out_board) {
     if (g_tt.empty()) g_tt.assign(1ULL << TT_BITS, TTEntry{0, 0, -1, 0, 0, {-1, -1, -1}});
     if (++g_gen == 0) { for (auto& e : g_tt) e.gen = 0; g_gen = 1; }
     const auto t0 = Clock::now();
@@ -1311,6 +1313,15 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         for (int a = 0; a < g.n; a++) num[a] += g.chance * G.nodes[g.first + a].v;
     }
     for (long long a = 0; a < n_moves; a++) out_qbr[a] = den[a] > 0 ? num[a] / den[a] : 0;
+    // per board (n_moves x n_boards): value against their best response; NaN where illegal
+    if (out_board)
+        for (long long b = 0; b < n_boards; b++) {
+            const GNode& g = G.nodes[roots[b]];
+            for (long long a = 0; a < n_moves; a++) {
+                const GNode& c = G.nodes[g.first + a];
+                out_board[a * n_boards + b] = c.set == -2 ? std::nan("") : c.v;
+            }
+        }
     long long exp_sets = 0, deep_set = 0, max_ply = 0;
     for (const GSet& S : G.sets) if (S.expanded) { exp_sets++; deep_set = std::max(deep_set, (long long)S.depth); }
     for (size_t i = 0; i < G.nodes.size(); i++) {

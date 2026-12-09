@@ -79,6 +79,7 @@ struct GTCFR {
     double eps;
     bool perfect = false;   // test mode: key our sets by the full board (perfect information)
     bool hist_level = true; // grow one history at a time (else whole sets)
+    long long root_rr = 0;  // round-robin counter over root moves
     long long illegal_root = 0;
     std::mt19937_64 rng;
     std::vector<GNode> nodes;
@@ -164,7 +165,7 @@ struct GTCFR {
             if (ok) push(c, m);
             int k = add_node(c, h, G_THEM, ch);
             double val;
-            if (!ok) { nodes[k].type = G_TERM; nodes[k].leaf = 0.0; if (root) illegal_root++; }  // illegal: forfeit
+            if (!ok) { nodes[k].type = G_TERM; nodes[k].leaf = 0.0; nodes[k].set = -2; if (root) illegal_root++; }  // illegal: forfeit
             else if (root && !std::isnan(root_fixed[a])) { nodes[k].type = G_TERM; nodes[k].leaf = root_fixed[a]; }
             else if (decided(c, &val)) { nodes[k].type = G_TERM; nodes[k].leaf = val; }
             else nodes[k].leaf = leaf_value(c);
@@ -413,7 +414,10 @@ struct GTCFR {
                 return S.expanded;
             }
             if (!g.expanded) { expand_hist(h); return true; }
-            int a = sample(&uSig[S.off], (int)S.acts.size(), explorer == G_US ? eps : 0.0);
+            // root: every candidate gets the same share of growth (round robin), so the
+            // candidates are compared at similar depth; below the root, the strategies
+            int a = S.parent < 0 ? (int)(root_rr++ % (long long)S.acts.size())
+                                 : sample(&uSig[S.off], (int)S.acts.size(), explorer == G_US ? eps : 0.0);
             int k = nodes[h].first + a;
             if (nodes[k].type != G_THEM) return false;
             if (!nodes[k].expanded) {

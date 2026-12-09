@@ -20,7 +20,7 @@ def _get():
         P = ctypes.POINTER
         D = P(ctypes.c_double)
         f.argtypes = [P(ctypes.c_ulonglong), D, ctypes.c_longlong, ctypes.c_int, P(ctypes.c_byte), ctypes.c_longlong,
-                      D, D, D, D, D, D, P(ctypes.c_longlong)]
+                      D, D, D, D, D, D, P(ctypes.c_longlong), D]
         f.restype = ctypes.c_int
         _lib = lib
     return _lib
@@ -31,7 +31,8 @@ def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2
     """boards: FowBoards with us (side) to move; weights: chance weight per board; moves: root
     moves. root_fixed: {uci: value} for moves whose value is fixed (e.g. repetition draws).
     Returns dict: sigma, q (average strategies), qbr (their best response), leaf (initial
-    depth-`leaf_depth` value), each {uci: float}, plus 'stats'."""
+    depth-`leaf_depth` value), each {uci: float}, plus 'stats' and 'board' (boards x moves:
+    value against their best response per board, NaN where the move is illegal)."""
     from tracker.cpp_tracker import fields_from_board
     from gt.rsearch import encode_moves
     lib = _get()
@@ -47,7 +48,9 @@ def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2
                                     min_iters, leaf_nodes, int(hist_level))
     sig, q, qbr, lf = [(ctypes.c_double * m)() for _ in range(4)]
     stats = (ctypes.c_longlong * 11)()
-    lib.ft_gtcfr(fields, w, n, int(bool(side)), encode_moves(moves), m, fixed, params, sig, q, qbr, lf, stats)
+    per = (ctypes.c_double * (m * n))()
+    lib.ft_gtcfr(fields, w, n, int(bool(side)), encode_moves(moves), m, fixed, params, sig, q, qbr, lf, stats, per)
     u = [mv.uci() for mv in moves]
     return {'sigma': dict(zip(u, sig)), 'q': dict(zip(u, q)), 'qbr': dict(zip(u, qbr)), 'leaf': dict(zip(u, lf)),
-            'stats': dict(zip(STATS, stats))}
+            'stats': dict(zip(STATS, stats)),
+            'board': np.frombuffer(per, dtype=np.float64).reshape(m, n).T.copy()}     # boards x moves

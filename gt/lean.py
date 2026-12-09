@@ -264,19 +264,21 @@ def choose_staged(roots, weights, me, legal, q, repeat_draws, stages, rng, max_n
 
 
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64,
-                 rng=None):
+                 rng=None, q=1.0):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
     predictive CFR+. Each root move is worth its subgame's value against their best
     response; ties by the value against their average strategy, then by uci.
-    The tree gets the `top` moves of the one-pass ranking (all boards, expectation) and
-    `n_boards` boards drawn by weight (0 = all moves / all boards).
-    table[uci] = (value vs best response, value vs average, root strategy, initial leaf)."""
+    Moves are ranked like the staged bot: CVaR_q over boards of the per-board value
+    (against their best response), then the mean, then uci. The tree gets the `top` moves
+    of the one-pass ranking (all boards, same CVaR rule) and `n_boards` boards drawn by
+    weight (0 = all moves / all boards); tree growth is shared equally among them.
+    table[uci] = (cvar, mean, root strategy, initial leaf)."""
     from gt.gtcfr import gtcfr
     cand, boards, w = list(legal), roots, list(weights)
     if top and len(cand) > top:
-        _, first = choose(roots, weights, me, legal, 1.0, repeat_draws)
-        keep = set(sorted(first, key=lambda u: (first[u][1], u), reverse=True)[:top])
+        _, first = choose(roots, weights, me, legal, q, repeat_draws)
+        keep = set(sorted(first, key=lambda u: (first[u][0], first[u][1], u), reverse=True)[:top])
         cand = [m for m in cand if m.uci() in keep]
     if n_boards and n_boards < len(roots):
         rng = rng or np.random.default_rng(seed)
@@ -288,9 +290,17 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
     fixed = {m.uci(): 0.5 for m in repeat_draws}
     r = gtcfr(boards, w, me, cand, root_fixed=fixed, seconds=seconds, leaf_depth=leaf_depth,
               explore=explore, seed=seed)
-    table = {u: (round(r['qbr'][u], 4), round(r['q'][u], 4), round(r['sigma'][u], 3), round(r['leaf'][u], 4))
-             for u in r['qbr']}
-    best = max(r['qbr'], key=lambda u: (round(r['qbr'][u], 6), round(r['q'][u], 6), u))
+    V = r['board']; wv = np.asarray(w, float)
+    table = {}
+    for j, m in enumerate(cand):
+        ok = ~np.isnan(V[:, j])
+        if not ok.any():
+            continue
+        u = m.uci()
+        vals, ws = V[ok, j], wv[ok]
+        table[u] = (round(cvar(vals, ws, q), 4), round(float(vals @ ws / ws.sum()), 4), round(r['sigma'][u], 3),
+                    round(r['leaf'][u], 4))
+    best = max(table, key=lambda u: (table[u][0], table[u][1], u))
     return chess.Move.from_uci(best), table, r['stats']
 
 
@@ -421,11 +431,12 @@ def main():
         if args.solver == 'gtcfr' and remaining > 20:
             secs = min(args.gt_secs, max(0.3, remaining / 25.0))
             move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
-                                           args.gt_explore, int(rng.integers(1 << 31)), args.gt_top, args.gt_boards, rng)
+                                           args.gt_explore, int(rng.integers(1 << 31)), args.gt_top, args.gt_boards, rng,
+                                           args.risk)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':
-            move, table = choose(roots, ws, side, legal, 1.0, repeat_draws)
+            move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
             deep = {'low_clock': True}
         elif stages and remaining > 60:       # low clock: fall back to the one-pass stage
             move, table, deep_info = choose_staged(roots, ws, side, legal, args.risk, repeat_draws, stages, rng, args.max_nodes)

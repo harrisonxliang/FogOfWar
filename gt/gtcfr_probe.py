@@ -54,7 +54,7 @@ def main():
                 roots, ws, _ = make_roots(tr, W, rt, side, obs, 256, 0.5, 0.25, rng, check_mult=8.0 if prev_vis else 3.0)
                 t0 = time.monotonic()
                 best, table, st = choose_gtcfr(roots, ws, side, legal, set(), args.secs, args.leaf_depth, args.explore, 1,
-                                             args.top, args.boards)
+                                             args.top, args.boards, None, 0.2)
                 dt = time.monotonic() - t0
                 top = sorted(table.items(), key=lambda kv: -kv[1][0])[:3]
                 print(f'{path.name[:34]:34s} mv{p // 2 + 1:3d} boards {len(roots):3d} moves {len(legal):2d} '
