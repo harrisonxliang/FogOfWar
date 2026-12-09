@@ -1,0 +1,134 @@
+{
+ "ALL OPPONENTS": {
+  "profitable_decisions": [
+   272,
+   376
+  ],
+  "profitable": [
+   272,
+   548
+  ],
+  "neutral": [
+   586,
+   3210
+  ],
+  "losing, defenders seen": [
+   34,
+   844
+  ],
+  "losing, a defender hidden": [
+   204,
+   7635
+  ]
+ },
+ "lean (control)": {
+  "profitable_decisions": [
+   562,
+   679
+  ],
+  "profitable": [
+   562,
+   881
+  ],
+  "neutral": [
+   863,
+   3448
+  ],
+  "losing, defenders seen": [
+   19,
+   724
+  ],
+  "losing, a defender hidden": [
+   78,
+   7175
+  ]
+ },
+ "v11": {
+  "profitable_decisions": [
+   59,
+   81
+  ],
+  "profitable": [
+   59,
+   106
+  ],
+  "neutral": [
+   160,
+   694
+  ],
+  "losing, defenders seen": [
+   7,
+   170
+  ],
+  "losing, a defender hidden": [
+   56,
+   1416
+  ]
+ },
+ "v14": {
+  "profitable_decisions": [
+   92,
+   139
+  ],
+  "profitable": [
+   92,
+   204
+  ],
+  "neutral": [
+   148,
+   1183
+  ],
+  "losing, defenders seen": [
+   8,
+   259
+  ],
+  "losing, a defender hidden": [
+   44,
+   2311
+  ]
+ },
+ "v14N": {
+  "profitable_decisions": [
+   34,
+   59
+  ],
+  "profitable": [
+   34,
+   105
+  ],
+  "neutral": [
+   110,
+   797
+  ],
+  "losing, defenders seen": [
+   6,
+   201
+  ],
+  "losing, a defender hidden": [
+   39,
+   1817
+  ]
+ },
+ "v8": {
+  "profitable_decisions": [
+   87,
+   97
+  ],
+  "profitable": [
+   87,
+   133
+  ],
+  "neutral": [
+   168,
+   536
+  ],
+  "losing, defenders seen": [
+   13,
+   214
+  ],
+  "losing, a defender hidden": [
+   65,
+   2091
+  ]
+ }
+}
