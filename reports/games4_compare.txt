@@ -1,0 +1,25 @@
+set                               games4_onepass         games4_staged
+games (vs real bots)                     30 (26)               30 (26)
+score vs real bots                 15.0/26 (58%)         16.0/26 (62%)
+  vs v14                                   4.0/8                 5.0/8
+  vs v14N                                  3.0/6                 4.5/6
+  vs v11                                   2.5/6                 4.5/6
+  vs v8                                    5.5/6                 2.0/6
+king losses                                   10                     8
+  inescapable                                  2                     2
+  escapable missed                             3                     3
+  walked into                                  5                     3
+  early (<= 34 plies)                          4                     0
+other losses                                   0                     0
+draws                                          2                     4
+led >=5 for 6+ plies, not won                  2/20                  3/21
+captures per 10 moves                       2.06                  2.23
+checks per 10 moves                         0.16                  0.27
+king_moves per 10 moves                     1.41                  1.71
+pawn_moves per 10 moves                     2.65                  2.77
+material at move 10                        +0.65                 +0.19
+material at move 20                        +1.36                 +2.27
+material at move 30                        +4.35                 +5.24
+material at move 40                        +8.24                 +5.15
+median plies (real)                           96                    79
+s/move median / p95                    0.9 / 3.5            4.3 / 18.4

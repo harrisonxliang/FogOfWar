@@ -1,0 +1,270 @@
+
+=== lean_q20_r512_d0__v11__0: lean is white vs v11; King capturable after 99 plies
+  move  43 Rb1     net  -0 | king d3 | after: attackers none
+      bot: states 100000, played (cvar 0.013, mean 0.072, danger 7%); top: c1a1 (0.013/0.075/9%), c1b1 (0.013/0.072/7%), b2b3 (0.013/0.070/7%)
+      reply Nd5 (unseen landing square)
+  move  44 Ra1     net  -0 | king d3 | after: attackers none
+      bot: states 53774, played (cvar 0.069, mean 0.089, danger 1%); top: b1a1 (0.069/0.089/1%), b2b3 (0.051/0.081/0%), b1c1 (0.051/0.081/0%)
+      reply Nxe3 (seen landing square)
+  move  45 Nxe3    net  -1 | king d3 | after: attackers none
+      bot: states 12275, played (cvar 0.112, mean 0.192, danger 8%); top: c2e3 (0.112/0.192/8%), c2b4 (0.047/0.082/5%), c2e1 (0.046/0.059/0%)
+      reply Rxe3+ (seen landing square)
+  move  46 Kd2     net  -1 | king d3 ATTACKED BEFORE by [('e3', 'r')] | after: attackers none
+      bot: states 1530, played (cvar 0.023, mean 0.036, danger 4%); top: d3d2 (0.023/0.036/4%), d3c4 (0.020/0.047/6%), d3c2 (0.015/0.028/29%)
+      reply Rxg3 (unseen landing square)
+  move  47 Kd1     net  -0 | king d2 | after: attackers none
+      bot: states 1510, played (cvar 0.002, mean 0.022, danger 15%); top: d2d1 (0.002/0.022/15%), d2c1 (0.001/0.021/18%), a1h1 (0.000/0.018/41%)
+      reply Re2 (seen landing square)
+  move  48 Kxe2    net  +5 | king d1 | after: attackers none
+      bot: states 116, played (cvar 0.104, mean 0.186, danger 8%); top: d1e2 (0.104/0.186/8%), b2b3 (0.020/0.036/6%), a1b1 (0.020/0.035/6%)
+      reply Rg2+ (unseen landing square)
+  move  49 Kd1     net  -1 | king e2 ATTACKED BEFORE by [('g2', 'r')] | after: attackers none
+      bot: states 949, played (cvar 0.001, mean 0.138, danger 16%); top: e2d1 (0.001/0.138/16%), e2e1 (0.000/0.120/25%), e2f1 (0.000/0.132/21%)
+      reply Rh2 (unseen landing square)
+  move  50 Kc2     net -15 | king d1 | after: attackers [('h2', 'r', 'HIDDEN')]
+      bot: states 6374, played (cvar 0.000, mean 0.092, danger 40%); top: d1c1 (0.000/0.105/32%), a1b1 (0.000/0.104/44%), a1c1 (0.000/0.104/42%)
+      really king-safe moves: 10 of 13; the bot's best of them: d1c1 (0.000/0.105/32%), a1b1 (0.000/0.104/44%), a1c1 (0.000/0.104/42%)
+  END: our king on c2 capturable by [('h2', 'r')]; material -3
+
+=== lean_q20_r512_d0__v11__2: lean is white vs v11; King capturable after 51 plies
+  move  19 Kb1     net  -2 | king c1 ATTACKED BEFORE by [('f4', 'q')] | after: attackers none
+      bot: states 8, played (cvar 0.409, mean 0.429, danger 0%); top: c1b1 (0.409/0.429/0%), e2d2 (0.018/0.020/100%), e2e3 (0.017/0.018/100%)
+      reply exf3 (seen landing square)
+  move  20 Qxf3    net  -1 | king b1 | after: attackers none
+      bot: states 1, played (cvar 0.429, mean 0.429, danger 0%); top: e2f3 (0.429/0.429/0%), e2f2 (0.425/0.425/0%), e2b5 (0.334/0.334/0%)
+      reply Re1+ (unseen landing square)
+  move  21 Ka2     net  -2 | king b1 ATTACKED BEFORE by [('e1', 'r')] | after: attackers none
+      bot: states 17, played (cvar 0.304, mean 0.393, danger 32%); top: b1a2 (0.304/0.393/32%), c3d1 (0.124/0.196/85%), f3d1 (0.030/0.124/100%)
+      reply Rxa1+ (seen landing square)
+  move  22 Kxa1    net  +3 | king a2 ATTACKED BEFORE by [('a1', 'r')] | after: attackers none
+      bot: states 1, played (cvar 0.424, mean 0.424, danger 0%); top: a2a1 (0.424/0.424/0%), a2b3 (0.069/0.069/100%), f3b7 (0.000/0.000/100%)
+      reply Qc1+ (unseen landing square)
+  move  23 Ka2     net  -1 | king a1 ATTACKED BEFORE by [('c1', 'q')] | after: attackers none
+      bot: states 6, played (cvar 0.440, mean 0.495, danger 0%); top: a1a2 (0.440/0.495/0%), c3b1 (0.436/0.491/0%), f3b7 (0.000/0.287/61%)
+      reply Be6+ (unseen landing square)
+  move  24 b3      net  -2 | king a2 ATTACKED BEFORE by [('e6', 'b')] | after: attackers none
+      bot: states 24, played (cvar 0.369, mean 0.406, danger 73%); top: b2b3 (0.369/0.406/73%), f1c4 (0.279/0.364/83%), a2b1 (0.221/0.420/20%)
+      reply Qxc2+ (unseen landing square)
+  move  25 Ka1     net  -2 | king a2 ATTACKED BEFORE by [('c2', 'q')] | after: attackers none
+      bot: states 10, played (cvar 0.151, mean 0.269, danger 78%); top: a2a1 (0.151/0.269/78%), a2a3 (0.055/0.226/100%), c3e2 (0.000/0.218/52%)
+      reply Rd2 (unseen landing square)
+  move  26 Ka2     net -15 | king a1 | after: attackers [('c2', 'q', 'HIDDEN')]
+      bot: states 111, played (cvar 0.014, mean 0.274, danger 52%); top: a1a2 (0.014/0.274/52%), f1b5 (0.000/0.210/68%), a1b2 (0.000/0.196/60%)
+      really king-safe moves: 39 of 42; the bot's best of them: f1b5 (0.000/0.210/68%), f3f6 (0.000/0.196/77%), f1c4 (0.000/0.193/73%)
+  END: our king on a2 capturable by [('c2', 'q')]; material -1
+
+=== lean_q20_r512_d0__v14__6: lean is white vs v14; King capturable after 107 plies
+  move  47 e4      net  -1 | king d2 | after: attackers none
+      bot: states 59, played (cvar 0.046, mean 0.093, danger 15%); top: e3e4 (0.046/0.093/15%), c3c1 (0.019/0.062/87%), h3h1 (0.015/0.040/90%)
+      reply a1=Q (unseen landing square)
+  move  48 Ke3     net -11 | king d2 | after: attackers none
+      bot: states 911, played (cvar 0.000, mean 0.029, danger 80%); top: d2e3 (0.000/0.029/80%), c3c2 (0.000/0.040/66%), c3c8 (0.000/0.148/62%)
+      reply Qab2 (unseen landing square)
+  move  49 Rd3     net  -2 | king e3 | after: attackers none
+      bot: states 6855, played (cvar 0.001, mean 0.062, danger 26%); top: c3d3 (0.001/0.062/26%), e3f3 (0.000/0.021/93%), c3c7 (0.000/0.031/85%)
+      reply Qxd3+ (seen landing square)
+  move  50 Kxd3    net  +7 | king e3 ATTACKED BEFORE by [('d3', 'q')] | after: attackers none
+      bot: states 1930, played (cvar 0.003, mean 0.139, danger 47%); top: e3d3 (0.003/0.139/47%), e3f4 (0.000/0.001/100%), h3h5 (0.000/0.000/100%)
+      reply dxe4+ (seen landing square)
+  move  51 Ke3     net  -1 | king d3 ATTACKED BEFORE by [('e4', 'p')] | after: attackers none
+      bot: states 1930, played (cvar 0.024, mean 0.135, danger 23%); top: d3e3 (0.024/0.135/23%), d3e4 (0.013/0.147/35%), d3e2 (0.004/0.112/31%)
+      reply Qb3+ (unseen landing square)
+  move  52 Kxe4    net  -5 | king e3 ATTACKED BEFORE by [('b3', 'q')] | after: attackers none
+      bot: states 11098, played (cvar 0.002, mean 0.102, danger 49%); top: e3e4 (0.002/0.102/49%), e3e2 (0.001/0.078/44%), h3h1 (0.000/0.089/60%)
+      reply Qb7+ (unseen landing square)
+  move  53 Ke3     net  -1 | king e4 ATTACKED BEFORE by [('b7', 'q')] | after: attackers none
+      bot: states 698, played (cvar 0.007, mean 0.057, danger 25%); top: e4e3 (0.007/0.057/25%), e4f3 (0.001/0.044/48%), h3d3 (0.001/0.041/29%)
+      reply Qg2 (unseen landing square)
+  move  54 Ke4     net -15 | king e3 | after: attackers [('g2', 'q', 'HIDDEN')]
+      bot: states 3823, played (cvar 0.000, mean 0.044, danger 52%); top: f2f4 (0.000/0.048/43%), f2f3 (0.000/0.047/40%), e3f3 (0.000/0.046/58%)
+      really king-safe moves: 14 of 16; the bot's best of them: f2f4 (0.000/0.048/43%), f2f3 (0.000/0.047/40%), h3f3 (0.000/0.044/46%)
+  END: our king on e4 capturable by [('g2', 'q')]; material -7
+
+=== v11__lean_q20_r512_d0__1: lean is black vs v11; King capturable after 142 plies
+  move  64 Kb7     net  +0 | king a8 | after: attackers none
+      bot: states 129, played (cvar 0.007, mean 0.282, danger 9%); top: a8b7 (0.007/0.282/9%), a8b8 (0.004/0.270/18%), a8a7 (0.002/0.269/22%)
+      reply Kg8 (unseen landing square)
+  move  65 Ka8     net  +0 | king b7 | after: attackers none
+      bot: states 395, played (cvar 0.010, mean 0.272, danger 13%); top: b7a8 (0.010/0.272/13%), b7a7 (0.008/0.271/14%), b7a6 (0.008/0.270/13%)
+      reply e4 (unseen landing square)
+  move  66 Kb7     net  +0 | king a8 | after: attackers none
+      bot: states 736, played (cvar 0.007, mean 0.270, danger 10%); top: a8b7 (0.007/0.270/10%), a8a7 (0.004/0.259/19%), a8b8 (0.003/0.258/19%)
+      reply e5 (unseen landing square)
+  move  67 Ka8     net  +0 | king b7 | after: attackers none
+      bot: states 1226, played (cvar 0.500, mean 0.500, danger 18%); top: b7a8 (0.500/0.500/18%), b7b6 (0.009/0.240/9%), b7a6 (0.009/0.239/15%)
+      reply e6 (unseen landing square)
+  move  68 Kb7     net  +0 | king a8 | after: attackers none
+      bot: states 2630, played (cvar 0.500, mean 0.500, danger 14%); top: a8b7 (0.500/0.500/14%), a8a7 (0.003/0.172/26%), a8b8 (0.000/0.165/39%)
+      reply e7 (unseen landing square)
+  move  69 Ka8     net  -7 | king b7 | after: attackers none
+      bot: states 6042, played (cvar 0.500, mean 0.500, danger 26%); top: b7a8 (0.500/0.500/26%), b7a6 (0.005/0.144/21%), b7b6 (0.004/0.144/15%)
+      reply e8=Q+ (unseen landing square)
+  move  70 Kb7     net  -1 | king a8 ATTACKED BEFORE by [('e8', 'Q')] | after: attackers none
+      bot: states 12733, played (cvar 0.500, mean 0.500, danger 16%); top: a8b7 (0.500/0.500/16%), a8a7 (0.000/0.107/35%), a8b8 (0.000/0.102/49%)
+      reply Qd8 (unseen landing square)
+  move  71 Ka8     net -15 | king b7 | after: attackers [('d8', 'Q', 'HIDDEN')]
+      bot: states 19136, played (cvar 0.500, mean 0.500, danger 33%); top: b7a8 (0.500/0.500/33%), b7b6 (0.004/0.114/13%), b7a6 (0.003/0.111/23%)
+      really king-safe moves: 3 of 8; the bot's best of them: b7a6 (0.003/0.111/23%), b7a7 (0.000/0.109/39%), c6c5 (0.000/0.086/54%)
+  END: our king on a8 capturable by [('d8', 'Q')]; material -9
+
+=== v14N__lean_q20_r512_d0__1: lean is black vs v14N; King capturable after 54 plies
+  move  20 Kf8     net  -1 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.172, mean 0.232, danger 3%); top: e8f8 (0.172/0.232/3%), h8h7 (0.170/0.239/3%), a8b8 (0.166/0.234/3%)
+      reply Nxd5 (seen landing square)
+  move  21 Ke8     net  -0 | king f8 | after: attackers none
+      bot: states 21061, played (cvar 0.135, mean 0.164, danger 0%); top: f8e8 (0.135/0.164/0%), e7d5 (0.121/0.228/64%), h4h3 (0.120/0.155/2%)
+      reply Nf6+ (seen landing square)
+  move  22 Bxf6    net  -1 | king e8 ATTACKED BEFORE by [('f6', 'N')] | after: attackers none
+      bot: states 21061, played (cvar 0.134, mean 0.164, danger 100%); top: g7f6 (0.134/0.164/100%), e8f8 (0.109/0.151/0%), e8d8 (0.103/0.159/1%)
+      reply exf6 (unseen landing square)
+  move  23 Rh7     net  -3 | king e8 | after: attackers none
+      bot: states 21061, played (cvar 0.045, mean 0.081, danger 49%); top: h8h7 (0.045/0.081/49%), h8g8 (0.045/0.077/58%), h4h3 (0.045/0.079/57%)
+      reply Qe3 (unseen landing square)
+  move  24 Kf8     net  -4 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.052, mean 0.076, danger 57%); top: e8f8 (0.052/0.076/57%), h4h3 (0.051/0.084/53%), e8d8 (0.047/0.081/36%)
+      reply Bxc6 (seen landing square)
+  move  25 Nxc6    net  +3 | king f8 | after: attackers none
+      bot: states 81592, played (cvar 0.089, mean 0.156, danger 6%); top: e7c6 (0.089/0.156/6%), b7c6 (0.031/0.050/91%), d7c6 (0.029/0.050/92%)
+      reply Qb6 (unseen landing square)
+  move  26 Kg8     net  -0 | king f8 | after: attackers none
+      bot: states 10317, played (cvar 0.138, mean 0.175, danger 0%); top: f8g8 (0.138/0.175/0%), h7h8 (0.104/0.161/4%), d7d6 (0.102/0.160/0%)
+      reply Re8# (unseen landing square)
+  move  27 Rh8     net -15 | king g8 ATTACKED BEFORE by [('e8', 'R')] | after: attackers [('e8', 'R', 'HIDDEN')]
+      bot: states 57634, played (cvar 0.069, mean 0.155, danger 10%); top: h7h8 (0.069/0.155/10%), a8b8 (0.067/0.152/10%), a8a6 (0.067/0.149/10%)
+      really king-safe moves: 0 of 21; the bot's best of them: 
+  END: our king on g8 capturable by [('e8', 'R')]; material -4
+
+=== v14N__lean_q20_r512_d0__3: lean is black vs v14N; King capturable after 30 plies
+  move   8 Nb8     net  -1 | king e8 | after: attackers none
+      bot: states 17619, played (cvar 0.441, mean 0.477, danger 0%); top: a6b8 (0.441/0.477/0%), g7g6 (0.440/0.478/0%), e7e6 (0.433/0.470/0%)
+      reply Qe4 (unseen landing square)
+  move   9 Na6     net  -1 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.423, mean 0.468, danger 0%); top: b8a6 (0.423/0.468/0%), a7a6 (0.418/0.464/0%), b7b6 (0.415/0.461/0%)
+      reply O-O-O (unseen landing square)
+  move  10 g6      net  -1 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.409, mean 0.457, danger 0%); top: g7g6 (0.409/0.457/0%), f7f6 (0.403/0.447/0%), e7e6 (0.402/0.450/0%)
+      reply e6 (seen landing square)
+  move  11 Nf6     net  +0 | king e8 | after: attackers none
+      bot: states 97591, played (cvar 0.391, mean 0.474, danger 2%); top: g8f6 (0.391/0.474/2%), h8h7 (0.375/0.441/1%), f8g7 (0.238/0.416/18%)
+      reply exf7+ (seen landing square)
+  move  12 Kxf7    net  +1 | king e8 ATTACKED BEFORE by [('f7', 'P')] | after: attackers none
+      bot: states 1982, played (cvar 0.246, mean 0.457, danger 10%); top: e8f7 (0.246/0.457/10%), h8g8 (0.000/0.000/100%), h8h7 (0.000/0.000/100%)
+      reply Ne5+ (unseen landing square)
+  move  13 Kg8     net  -1 | king f7 ATTACKED BEFORE by [('e5', 'N')] | after: attackers none
+      bot: states 654, played (cvar 0.342, mean 0.379, danger 0%); top: f7g8 (0.342/0.379/0%), f6e4 (0.000/0.059/99%), f8g7 (0.000/0.035/93%)
+      reply Qxg6+ (unseen landing square)
+  move  14 Bg7     net  -0 | king g8 ATTACKED BEFORE by [('g6', 'Q')] | after: attackers none
+      bot: states 654, played (cvar 0.316, mean 0.380, danger 1%); top: f8g7 (0.316/0.380/1%), h8h7 (0.000/0.000/100%), h8h6 (0.000/0.000/100%)
+      reply Qf7+ (seen landing square)
+  move  15 Kxf7    net  -6 | king g8 ATTACKED BEFORE by [('f7', 'Q')] | after: attackers [('e5', 'N', 'HIDDEN')]
+      bot: states 654, played (cvar 0.000, mean 0.273, danger 72%); top: g8f7 (0.000/0.273/72%), g8h7 (0.000/0.254/24%), h8h7 (0.000/0.000/100%)
+      really king-safe moves: 1 of 27; the bot's best of them: g8h7 (0.000/0.254/24%)
+  END: our king on f7 capturable by [('e5', 'N')]; material +8
+
+=== v14N__lean_q20_r512_d0__5: lean is black vs v14N; King capturable after 34 plies
+  move  10 c6      net  +0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.413, mean 0.460, danger 0%); top: c7c6 (0.413/0.460/0%), b7b6 (0.410/0.459/0%), d7d6 (0.405/0.454/0%)
+      reply d6 (seen landing square)
+  move  11 e6      net  +0 | king e8 | after: attackers none
+      bot: states 93756, played (cvar 0.417, mean 0.461, danger 0%); top: e7e6 (0.417/0.461/0%), f7f6 (0.386/0.434/0%), g8h6 (0.385/0.442/0%)
+      reply Be3 (unseen landing square)
+  move  12 Na6     net  +0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.425, mean 0.474, danger 0%); top: b8a6 (0.425/0.474/0%), g8h6 (0.419/0.472/0%), g7g6 (0.416/0.464/0%)
+      reply Ne4 (unseen landing square)
+  move  13 Nh6     net  +0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.393, mean 0.458, danger 0%); top: g8h6 (0.393/0.458/0%), b7b6 (0.389/0.452/0%), g7g6 (0.387/0.449/0%)
+      reply Qf3 (unseen landing square)
+  move  14 g6      net  -0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.396, mean 0.457, danger 0%); top: g7g6 (0.396/0.457/0%), b7b6 (0.395/0.457/0%), h8g8 (0.393/0.453/0%)
+      reply c3 (unseen landing square)
+  move  15 Nf5     net  -0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.395, mean 0.458, danger 0%); top: h6f5 (0.395/0.458/0%), f8g7 (0.393/0.460/0%), h8h7 (0.386/0.454/0%)
+      reply Bg5 (seen landing square)
+  move  16 Ne7     net  -2 | king e8 | after: attackers none
+      bot: states 9806, played (cvar 0.257, mean 0.299, danger 3%); top: f5e7 (0.257/0.299/3%), f7f6 (0.250/0.323/1%), d8b6 (0.203/0.390/10%)
+      reply Nf6# (unseen landing square)
+  move  17 Rg8     net -15 | king e8 ATTACKED BEFORE by [('f6', 'N')] | after: attackers [('f6', 'N', 'HIDDEN')]
+      bot: states 1355, played (cvar 0.000, mean 0.056, danger 85%); top: h8g8 (0.000/0.056/85%), h8h7 (0.000/0.055/84%), h8h5 (0.000/0.050/88%)
+      really king-safe moves: 0 of 21; the bot's best of them: 
+  END: our king on e8 capturable by [('f6', 'N')]; material +0
+
+=== v14__lean_q20_r512_d0__1: lean is black vs v14; King capturable after 32 plies
+  move   9 Qb8     net  +0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.444, mean 0.493, danger 0%); top: d8b8 (0.444/0.493/0%), d8c8 (0.443/0.492/0%), a8b8 (0.441/0.491/0%)
+      reply Qe2 (unseen landing square)
+  move  10 Qc8     net  +0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.437, mean 0.493, danger 0%); top: b8c8 (0.437/0.493/0%), b8d8 (0.437/0.493/0%), g7g6 (0.435/0.491/0%)
+      reply O-O-O (unseen landing square)
+  move  11 Qd8     net  +0 | king e8 | after: attackers none
+      bot: states 100000, played (cvar 0.447, mean 0.492, danger 0%); top: c8d8 (0.447/0.492/0%), g7g6 (0.444/0.490/0%), c8b8 (0.443/0.492/0%)
+      reply e6 (seen landing square)
+  move  12 dxe6    net  +0 | king e8 | after: attackers none
+      bot: states 99806, played (cvar 0.537, mean 0.597, danger 0%); top: d7e6 (0.537/0.597/0%), f7e6 (0.532/0.594/0%), g8f6 (0.411/0.497/2%)
+      reply dxe6 (seen landing square)
+  move  13 Qb8     net  -0 | king e8 | after: attackers none
+      bot: states 57, played (cvar 0.198, mean 0.377, danger 9%); top: d8b8 (0.198/0.377/9%), b7d5 (0.194/0.263/78%), d8d1 (0.170/0.204/99%)
+      reply exf7+ (seen landing square)
+  move  14 Kxf7    net  +1 | king e8 ATTACKED BEFORE by [('f7', 'P')] | after: attackers none
+      bot: states 57, played (cvar 0.148, mean 0.376, danger 12%); top: e8f7 (0.148/0.376/12%), e8d8 (0.000/0.039/83%), e8d7 (0.000/0.030/86%)
+      reply Ne5+ (unseen landing square)
+  move  15 Ke8     net  +0 | king f7 ATTACKED BEFORE by [('e5', 'N')] | after: attackers none
+      bot: states 46, played (cvar 0.403, mean 0.476, danger 2%); top: f7e8 (0.403/0.476/2%), f7f6 (0.139/0.368/13%), f7e6 (0.000/0.090/80%)
+      reply Qh5+ (unseen landing square)
+  move  16 Nf6     net -15 | king e8 ATTACKED BEFORE by [('h5', 'Q')] | after: attackers [('h5', 'Q', 'seen')]
+      bot: states 31, played (cvar 0.000, mean 0.060, danger 89%); top: g8f6 (0.000/0.060/89%), a7c8 (0.000/0.053/89%), a7c6 (0.000/0.053/89%)
+      really king-safe moves: 1 of 24; the bot's best of them: g7g6 (0.000/0.039/91%)
+  END: our king on e8 capturable by [('h5', 'Q')]; material +0
+
+=== v14__lean_q20_r512_d0__3: lean is black vs v14; King capturable after 30 plies
+  move   8 h5      net  +0 | king e8 | after: attackers none
+      bot: states 1952, played (cvar 0.568, mean 0.597, danger 0%); top: h7h5 (0.568/0.597/0%), h7h6 (0.566/0.594/0%), g7g6 (0.566/0.594/0%)
+      reply Ng5 (unseen landing square)
+  move   9 g6      net  -1 | king e8 | after: attackers none
+      bot: states 163, played (cvar 0.542, mean 0.580, danger 0%); top: g7g6 (0.542/0.580/0%), d8d7 (0.537/0.575/0%), a8a7 (0.524/0.575/0%)
+      reply Nxe6 (seen landing square)
+  move  10 fxe6    net  +2 | king e8 | after: attackers none
+      bot: states 19, played (cvar 0.481, mean 0.537, danger 0%); top: f7e6 (0.481/0.537/0%), d8d7 (0.249/0.277/0%), d8c8 (0.196/0.210/0%)
+      reply Qc2 (unseen landing square)
+  move  11 Bg7     net  -2 | king e8 | after: attackers none
+      bot: states 244, played (cvar 0.493, mean 0.566, danger 2%); top: f8g7 (0.493/0.566/2%), f8h6 (0.479/0.546/1%), g8h6 (0.470/0.531/1%)
+      reply Qxg6+ (unseen landing square)
+  move  12 Kf8     net  -1 | king e8 ATTACKED BEFORE by [('g6', 'Q')] | after: attackers none
+      bot: states 18, played (cvar 0.396, mean 0.426, danger 0%); top: e8f8 (0.396/0.426/0%), e8d7 (0.183/0.196/100%), h8h7 (0.000/0.000/100%)
+      reply Rd1 (unseen landing square)
+  move  13 Nxd4    net  -3 | king f8 | after: attackers none
+      bot: states 275, played (cvar 0.431, mean 0.495, danger 2%); top: c6d4 (0.431/0.495/2%), d8d7 (0.376/0.418/1%), a5a4 (0.364/0.422/1%)
+      reply Rxd4 (seen landing square)
+  move  14 Qc8     net  -1 | king f8 | after: attackers none
+      bot: states 4, played (cvar 0.189, mean 0.189, danger 0%); top: d8c8 (0.189/0.189/0%), d8e8 (0.188/0.193/0%), d8b8 (0.177/0.179/0%)
+      reply Rf4+ (unseen landing square)
+  move  15 b5      net -15 | king f8 ATTACKED BEFORE by [('f4', 'R')] | after: attackers [('f4', 'R', 'HIDDEN')]
+      bot: states 87, played (cvar 0.163, mean 0.213, danger 4%); top: b7b5 (0.163/0.213/4%), c7c5 (0.148/0.218/4%), c8e8 (0.145/0.193/4%)
+      really king-safe moves: 2 of 21; the bot's best of them: g8f6 (0.113/0.127/97%), g7f6 (0.110/0.123/97%)
+  END: our king on f8 capturable by [('f4', 'R')]; material -2
+
+=== v14__lean_q20_r512_d0__7: lean is black vs v14; King capturable after 104 plies
+  move  45 Rf8     net  -3 | king h8 | after: attackers none
+      bot: states 1018, played (cvar 0.095, mean 0.189, danger 68%); top: a8f8 (0.095/0.189/68%), e4e3 (0.082/0.169/86%), a8d8 (0.077/0.150/93%)
+      reply Bg4 (unseen landing square)
+  move  46 e3      net  -3 | king h8 | after: attackers none
+      bot: states 68, played (cvar 0.166, mean 0.190, danger 100%); top: e4e3 (0.166/0.190/100%), f8f6 (0.144/0.184/84%), f8d8 (0.142/0.163/97%)
+      reply Nxe3 (unseen landing square)
+  move  47 Rd8     net  -3 | king h8 | after: attackers none
+      bot: states 52, played (cvar 0.077, mean 0.087, danger 96%); top: f8d8 (0.077/0.087/96%), f8f6 (0.076/0.095/87%), f8b8 (0.074/0.084/97%)
+      reply Nf5 (unseen landing square)
+  move  48 Rf8     net  -3 | king h8 | after: attackers none
+      bot: states 273, played (cvar 0.083, mean 0.105, danger 84%); top: d8f8 (0.083/0.105/84%), d8b8 (0.074/0.090/95%), d8d2 (0.054/0.089/84%)
+      reply Nxh4 (unseen landing square)
+  move  49 Rd8     net  -3 | king h8 | after: attackers none
+      bot: states 44, played (cvar 0.049, mean 0.058, danger 93%); top: f8d8 (0.049/0.058/93%), f8f6 (0.048/0.068/76%), f8b8 (0.047/0.058/93%)
+      reply Nf3 (unseen landing square)
+  move  50 Kg7     net  -4 | king h8 | after: attackers none
+      bot: states 328, played (cvar 0.027, mean 0.049, danger 92%); top: h8g7 (0.027/0.049/92%), h8h7 (0.017/0.047/93%), d8d1 (0.000/0.093/88%)
+      reply Re1 (unseen landing square)
+  move  51 Kh8     net  -1 | king g7 | after: attackers none
+      bot: states 879, played (cvar 0.049, mean 0.108, danger 27%); top: g7h8 (0.049/0.108/27%), g7h7 (0.027/0.089/27%), g7f6 (0.015/0.085/36%)
+      reply Bf5 (unseen landing square)
+  move  52 Kh7     net -15 | king h8 | after: attackers [('f5', 'B', 'HIDDEN')]
+      bot: states 8992, played (cvar 0.020, mean 0.075, danger 47%); top: h8h7 (0.020/0.075/47%), c2c1q (0.015/0.209/76%), c2c1r (0.015/0.100/76%)
+      really king-safe moves: 19 of 20; the bot's best of them: c2c1q (0.015/0.209/76%), c2c1r (0.015/0.100/76%), c2c1b (0.015/0.075/78%)
+  END: our king on h7 capturable by [('f5', 'B')]; material -6

@@ -5,7 +5,8 @@ Per set (directory of play_games output, candidate = the lean bot in it):
   results       score per opponent (real bots only for the headline)
   losses        how each king loss happened (true board): inescapable check /
                 escapable check missed / walked into capture; early (<= 34 plies)
-  conversion    games with a material lead >= 5 at some point that were not won
+  conversion    games with a material lead >= 5 held for 6+ plies (not a mid-exchange
+                spike) that were not won
   style         per game: our captures, checks given, king moves, pawn moves;
                 mean material balance at moves 10/20/30/40; seconds per move
   material      avoidable / later losses from gt/analyze_games.py (analysis.json)
@@ -64,7 +65,8 @@ def game_stats(path):
     log = Path(path).parent / 'logs' / f"{Path(path).stem}-{'white' if side else 'black'}.log"
     secs = [json.loads(l.split('[lean-json] ', 1)[1])['secs'] for l in open(log) if '[lean-json] ' in l] if log.exists() else []
     return {'file': Path(path).name, 'opp': opp, 'score': score, 'plies': len(fr) - 1, 'reason': g['reason'],
-            'kind': kind, 'max_lead': max(mat) if mat else 0, 'mat_at': {k: mat[min(2 * k, len(mat) - 1)] for k in (10, 20, 30, 40)},
+            'kind': kind, 'max_lead': max(mat) if mat else 0,
+            'held_lead': max((min(mat[i:i + 6]) for i in range(len(mat) - 5)), default=0), 'mat_at': {k: mat[min(2 * k, len(mat) - 1)] for k in (10, 20, 30, 40)},
             'secs': secs, **st}
 
 
@@ -88,7 +90,7 @@ def main():
     row('  early (<= 34 plies)', lambda G: sum(g['kind'] is not None and g['plies'] <= 34 for g in G))
     row('other losses', lambda G: sum(g['score'] == 0 and g['kind'] is None for g in G))
     row('draws', lambda G: sum(g['score'] == 0.5 for g in G))
-    row('led by >=5, not won', lambda G: f"{sum(g['max_lead'] >= 5 and g['score'] < 1 for g in G)}/{sum(g['max_lead'] >= 5 for g in G)}")
+    row('led >=5 for 6+ plies, not won', lambda G: f"{sum(g['held_lead'] >= 5 and g['score'] < 1 for g in G)}/{sum(g['held_lead'] >= 5 for g in G)}")
     for k in ('captures', 'checks', 'king_moves', 'pawn_moves'):
         row(f'{k} per 10 moves', lambda G, k=k: f"{10 * sum(g[k] for g in real(G)) / max(1, sum(g['moves'] for g in real(G))):.2f}")
     for k in (10, 20, 30, 40):

@@ -1,0 +1,60 @@
+== 30 games of lean_q20_r512_d0
+  vs baseline    2.0/2   median 52 plies   W: King capturable 2
+  vs random      2.0/2   median 50 plies   W: King capturable 2
+  vs v11         2.5/6   median 80 plies   L: King capturable 3, W: King capturable 2, D: Threefold repetition 1
+  vs v14         4.0/8   median 84 plies   W: King capturable 4, L: King capturable 4
+  vs v14N        3.0/6   median 74 plies   W: King capturable 3, L: King capturable 3
+  vs v8          5.5/6   median 155 plies   W: King capturable 5, D: Threefold repetition 1
+
+== 1382 decisions: ok 1286 (93.1%), avoidable 33 (2.4%), unavoidable 25 (1.8%), later loss 22 (1.6%), missed gain 16 (1.2%)
+
+== avoidable losses (33): why, by what the bot knew about the move it played
+   saw it, likely    20   walked into   2 / failed to react  18   a move safe on its own boards existed: 1   material lost (true net) 102
+   saw it, gambled    9   walked into   4 / failed to react   5   a move safe on its own boards existed: 3   material lost (true net) 57
+   didn't know        4   walked into   1 / failed to react   3   a move safe on its own boards existed: 4   material lost (true net) 9
+
+== missed gains (16): thought it was a trap 10, preferred another move 6   (material left on the table 61)
+
+== later losses (22): material lost within 4 plies after a move that was fine at 2 plies; total 126 (overlapping windows)
+
+== lost and drawn games: the decisive moment (largest material drop over the next 4 plies after our move)
+   lean_q20_r512_d0__v11__0.json                white King capturable        move  22 h1h3 swing -5  [unavoidable]  material at end -3
+   lean_q20_r512_d0__v11__2.json                white King capturable        move  16 d2c1 swing -1  [ok]  material at end -1
+   lean_q20_r512_d0__v14__6.json                white King capturable        move  44 c1c3 swing -8  [unavoidable]  material at end -7
+   v11__lean_q20_r512_d0__1.json                black King capturable        move  56 d6d7 swing -8  [later loss]  material at end -9
+   v11__lean_q20_r512_d0__5.json                black Threefold repetition   move  29 b7b4 swing -8  [later loss]  material at end +4
+   v14N__lean_q20_r512_d0__1.json               black King capturable        move  12 e7e6 swing -3  [later loss]  material at end -4
+   v14N__lean_q20_r512_d0__3.json               black King capturable        move   1 g8f6 swing +0  [ok]  material at end +8
+   v14N__lean_q20_r512_d0__5.json               black King capturable        move   1 g8f6 swing +0  [ok]  material at end +0
+   v14__lean_q20_r512_d0__1.json                black King capturable        move   1 g8f6 swing +0  [ok]  material at end +0
+   v14__lean_q20_r512_d0__3.json                black King capturable        move  12 e8f8 swing -2  [later loss]  material at end -2
+   v14__lean_q20_r512_d0__7.json                black King capturable        move  32 f7f5 swing -3  [avoidable, saw it, gambled]  material at end -6
+   v8__lean_q20_r512_d0__5.json                 black Threefold repetition   move  29 f4e5 swing -6  [avoidable, saw it, likely]  material at end -2
+
+== king captured in 10 games: our last move, its danger on our boards
+   lean_q20_r512_d0__v11__0.json                move  50 d1c2  danger on its boards 40%  safest option 32%  states 6374
+   lean_q20_r512_d0__v11__2.json                move  26 a1a2  danger on its boards 52%  safest option 52%  states 111
+   lean_q20_r512_d0__v14__6.json                move  54 e3e4  danger on its boards 52%  safest option 40%  states 3823
+   v11__lean_q20_r512_d0__1.json                move  71 b7a8  danger on its boards 33%  safest option 13%  states 19136
+   v14N__lean_q20_r512_d0__1.json               move  27 h7h8  danger on its boards 10%  safest option 10%  states 57634
+   v14N__lean_q20_r512_d0__3.json               move  15 g8f7  danger on its boards 72%  safest option 24%  states 654
+   v14N__lean_q20_r512_d0__5.json               move  17 h8g8  danger on its boards 85%  safest option 84%  states 1355
+   v14__lean_q20_r512_d0__1.json                move  16 g8f6  danger on its boards 89%  safest option 89%  states 31
+   v14__lean_q20_r512_d0__3.json                move  15 b7b5  danger on its boards 4%  safest option 4%  states 87
+   v14__lean_q20_r512_d0__7.json                move  52 h8h7  danger on its boards 47%  safest option 39%  states 8992
+
+== examples of avoidable losses (most material first)
+   move  50 d1c2 net -15 (best a1a2 +0); saw it, gambled, walked into; danger on its boards 40% (safest 32%); states 6374  6k1/p6p/P1p2p2/6p1/1p1P4/8/1P5r/R2K4 w - - 3 50
+   move  26 a1a2 net -15 (best f3f6 +3); saw it, likely, failed to react; danger on its boards 52% (safest 52%); states 111  6k1/ppp2pPp/4bn2/8/P7/1PN2Q2/2qr2P1/K4B1R w - - 2 26
+   move  54 e3e4 net -15 (best h3h4 -1); saw it, likely, failed to react; danger on its boards 52% (safest 40%); states 3823  5bk1/5p1p/4p1pP/8/3P2P1/4K2R/5Pq1/8 w - - 3 54
+   move  71 b7a8 net -15 (best b7a6 -1); saw it, gambled, walked into; danger on its boards 33% (safest 13%); states 19136  3Q2K1/1k6/2p5/8/1P6/8/8/8 b - - 2 71
+   move  48 d2e3 net -11 (best e4e5 -0); saw it, likely, walked into; danger on its boards 80% (safest 41%); states 911  5bk1/5p1p/4p1pP/3p4/3PP1P1/2R4R/3K1P2/qq6 w - - 0 48
+   move  57 d7d8 net -8 (best c6c5 -1); saw it, gambled, failed to react; danger on its boards 14% (safest 14%); states 1881  8/P2k4/2p3p1/8/1P6/4P3/7K/8 b - - 0 57
+   move  69 b7a8 net -7 (best c6c5 -1); saw it, gambled, failed to react; danger on its boards 26% (safest 15%); states 6042  6K1/1k2P3/2p5/8/1P6/8/8/8 b - - 0 69
+   move  60 a6a7 net -7 (best a8b7 +0); saw it, likely, failed to react; danger on its boards 96% (safest 35%); states 1  qr6/1P6/k3p1Rp/3p1p1P/p2P1P2/8/2p3NK/8 b - - 0 60
+   move  91 a8a7 net -6 (best h7f7 +1); saw it, likely, failed to react; danger on its boards 97% (safest 8%); states 1  k7/5P1r/8/3pK3/3P4/6N1/8/q7 b - - 0 91
+   move  15 g8f7 net -6 (best g8h7 -1); saw it, likely, failed to react; danger on its boards 72% (safest 24%); states 654  r1bq2kr/pppppQb1/n4n2/3PN3/7p/2N1B3/PPP2PPP/2KR1B1R b - - 2 15
+   move  29 f4e5 net -6 (best d7e8 +0); saw it, likely, failed to react; danger on its boards 100% (safest 70%); states 2  r4bR1/3kpp2/2p5/1p1pN2p/pP1P1q2/N1P5/P4P1P/7K b - - 1 29
+   move  42 c4c3 net -4 (best a7a2 -1); saw it, likely, failed to react; danger on its boards 98% (safest 71%); states 275  7k/r7/8/4p3/2p4p/5B1P/2p2KP1/2R2N2 b - - 1 42
+
+   seconds per move: median 0.90, 95th pct 3.48, max 9.3
