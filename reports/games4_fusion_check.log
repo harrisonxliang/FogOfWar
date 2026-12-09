@@ -1,0 +1,11 @@
+PRE-LOSS: 144 decisions
+   gap of the played move (fused - infoset): mean 0.0290, median 0.0157, > 0.05 in 15%, > 0.2 in 2%
+   largest gap among candidates: mean 0.0449
+   infoset choice differs from the played move: 61%; infoset value lost by the played move: mean 0.0252, > 0.05 in 15%
+   allows a forced king capture (real board): played 23, infoset pick 24
+ORDINARY: 602 decisions
+   gap of the played move (fused - infoset): mean 0.0166, median 0.0079, > 0.05 in 8%, > 0.2 in 0%
+   largest gap among candidates: mean 0.0317
+   infoset choice differs from the played move: 53%; infoset value lost by the played move: mean 0.0132, > 0.05 in 8%
+   allows a forced king capture (real board): played 1, infoset pick 4
+gap PRE-LOSS - ORDINARY: +0.0124  95% CI [+0.0054, +0.0198]
