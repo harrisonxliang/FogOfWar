@@ -223,7 +223,8 @@ class PlannerConfig:
     #    by aggregate / veto / breadth use belief_temp_weight (T=2-3 wins calibration by +1.0 nats). 0 = same.
     belief_temp_weight: float = 0.0
     # 5. Scored-set size (entry --score-cap falls back to this): truth in the scored set 75.5% -> 85.8% at 4096.
-    score_cap: int = 1536
+    #    AB 180+2 vs v17 defaults: 8-3-1 then 7-4 (+1 game pending), pooled >= 0.64 -> SHIPS Dec 8 (v18).
+    score_cap: int = 4096
     # 7/8. Opening book (bot/opening_book.py + belief/opening_book.json): opening_book 1 = one-move book
     #    (1.d4 / 1...c5 since Dec 8: c5 beats c6 by 0.03-0.10 under every estimator), 2 = observation-keyed
     #    table to ply book_max_ply with edge >= book_min_edge.
