@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 PY = str(ROOT / '.venv/bin/python')
 BELIEF = str(ROOT / 'belief/B_capmark_int8.onnx')
-WORKTREES = Path('/tmp/claude-1000/s/398233321973/scratchpad/wt')
+WORKTREES = Path('/home/mrpotato/classes/6.7980/FogOfWar-wt')   # durable (the scratchpad gets cleared)
 OLD = {'v11': 'a4e7981', 'v8': 'd75f2ba'}   # git worktree add --detach WORKTREES/<ref> <ref>
 
 
