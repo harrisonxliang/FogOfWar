@@ -1,0 +1,7 @@
+targets (before an inescapable check): 16; pick changed 81.2%
+   one     allows forced king loss   16   avoidable material loss    1   mean true-board regret 0.3260   regret > 0.1: 68.8%
+   staged  allows forced king loss    6   avoidable material loss    1   mean true-board regret 0.1088   regret > 0.1: 18.8%
+ordinary decisions: 803; pick changed 44.6%
+   one     allows forced king loss    9   avoidable material loss   10   mean true-board regret 0.0249   regret > 0.1: 6.7%
+   staged  allows forced king loss    8   avoidable material loss   13   mean true-board regret 0.0187   regret > 0.1: 5.0%
+staged seconds per decision: median 5.3, p95 17.1

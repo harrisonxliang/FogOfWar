@@ -1,0 +1,19 @@
+819 decisions; real board in the tracker set 77.0%
+(1) real board percentile under belief (0 = top, 0.5 = chance), 562 decisions with >1 board: median 0.069, mean 0.159; in top 1% 29.9%, top 10% 55.2%, bottom half 8.4%
+    real board among the 256 drawn (decisions with > 256 boards, n=469): belief 17.9%, uniform 8.3%, mix 17.7%
+(2) targets: 16
+   belief   forced king loss   15   avoidable    2   regret mean 0.3250   > 0.1: 68.8%
+   uniform  forced king loss   15   avoidable    1   regret mean 0.3250   > 0.1: 68.8%
+   mix      forced king loss   15   avoidable    1   regret mean 0.3250   > 0.1: 68.8%
+   oracle   forced king loss   15   avoidable    1   regret mean 0.3250   > 0.1: 68.8%
+   perfect  forced king loss   12   avoidable    0   regret mean 0.2328   > 0.1: 43.8%
+(2) ordinary: 803
+   belief   forced king loss   10   avoidable   11   regret mean 0.0269   > 0.1:  8.2%
+   uniform  forced king loss   11   avoidable   13   regret mean 0.0271   > 0.1:  7.6%
+   mix      forced king loss   10   avoidable   11   regret mean 0.0274   > 0.1:  7.1%
+   oracle   forced king loss   10   avoidable   10   regret mean 0.0255   > 0.1:  6.8%
+   perfect  forced king loss    7   avoidable    1   regret mean 0.0144   > 0.1:  3.0%
+    regret belief - uniform: -0.0002  95% CI [-0.0035, +0.0028]
+    regret mix - belief: +0.0005  95% CI [-0.0016, +0.0026]
+    regret oracle - mix: -0.0019  95% CI [-0.0030, -0.0009]
+    regret perfect - mix: -0.0130  95% CI [-0.0179, -0.0085]
