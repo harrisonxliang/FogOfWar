@@ -21,6 +21,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -1056,6 +1057,8 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
 }
 // ===================== end search kernel (P3, David) =======================
 
+#include "gtcfr.inc"
+
 }  // namespace
 
 #ifdef _WIN32
@@ -1207,4 +1210,115 @@ FT_API void ft_qsearch_batch(const unsigned long long* fields, long long n_world
             out[mi * n_worlds + wi] = s_qsearch(child, ctx, -1e18, 1e18, S_QDEPTH);
         }
     }
+}
+
+// GT-CFR decision (Dec 9, gtcfr.inc). Boards: n_boards x 11 u64 (to_fields), us to move;
+// weights: chance weight per board; moves: n_moves x 3 root moves; root_fixed: value of a
+// root move (NaN = search it). params (doubles): [0] seconds, [1] node cap, [2] leaf depth,
+// [3] kernel flags, [4] exploration share, [5] full-width plies before growth (test),
+// [6] perfect-information keys (test), [7] seed, [8] minimum CFR iterations,
+// [9] node cap per leaf search iteration (0 = none), [10] grow one history at a time (else whole sets).
+// Out per root move: average strategy, value (average strategies), value against their
+// best response, initial leaf value (mean over boards). stats: nodes, our sets, expanded
+// sets, CFR iterations, leaf evaluations, simulations, max ply, leaf search nodes,
+// root moves illegal on a board, deepest expanded set, set expansions skipped (cost).
+FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, long long n_boards, int side,
+                    const signed char* moves, long long n_moves, const double* root_fixed, const double* params,
+                    double* out_sigma, double* out_q, double* out_qbr, double* out_leaf, long long* stats) {
+    if (g_tt.empty()) g_tt.assign(1ULL << TT_BITS, TTEntry{0, 0, -1, 0, 0, {-1, -1, -1}});
+    if (++g_gen == 0) { for (auto& e : g_tt) e.gen = 0; g_gen = 1; }
+    const auto t0 = Clock::now();
+    const double budget = params[0];
+    const long long node_cap = (long long)params[1];
+    GTCFR G(side ? WHITE : BLACK, (int)params[2], (int)params[3], params[4], (u64)params[7]);
+    G.perfect = params[6] != 0;
+    G.leaf_nodes_cap = (long long)params[9];
+    G.hist_level = params[10] != 0;
+    G.root_fixed.assign(root_fixed, root_fixed + n_moves);
+    G.deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget));
+    G.nodes.reserve(1 << 16);
+    G.sets.emplace_back();
+    for (long long i = 0; i < n_moves; i++) G.sets[0].acts.push_back(Move{moves[3 * i], moves[3 * i + 1], moves[3 * i + 2]});
+    std::vector<int> roots;
+    std::vector<double> cum;
+    double tot = 0;
+    for (long long b = 0; b < n_boards; b++) {
+        World w = from_fields(fields + 11 * b);
+        int h = G.add_node(w, -1, G_US, weights[b]);
+        G.nodes[h].set = 0;
+        G.sets[0].hists.push_back(h);
+        roots.push_back(h);
+        tot += weights[b];
+        cum.push_back(tot);
+    }
+    {
+        GSet& S = G.sets[0];
+        const size_t A = S.acts.size();
+        S.off = 0;
+        G.uQ.assign(A, 0.0); G.uM.assign(A, 0.0); G.uS.assign(A, 0.0); G.uSig.assign(A, 1.0 / A);
+        S.expanded = true;
+        for (int h : roots) G.expand_hist(h);
+    }
+    // optional full-width plies (tests): reply, our move, reply, ...
+    for (int p = 0; p < (int)params[5]; p++) {
+        const size_t n = G.nodes.size();
+        for (size_t i = 0; i < n; i++) {
+            if (G.nodes[i].expanded) continue;
+            if (G.nodes[i].type == G_THEM) G.expand_them((int)i);
+            else if (G.nodes[i].type == G_US && G.nodes[i].set >= 0) G.expand_set(G.nodes[i].set);
+        }
+    }
+    const auto secs = [&]() { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+    double t_cfr = 0, t_sim = 0;
+    long long sims = 0;
+    const int min_iters = (int)params[8];
+    int explorer = G_US;
+    while (true) {
+        const double now = secs();
+        if (now >= budget && G.iters >= min_iters) break;
+        const bool grow = now < budget && (long long)G.nodes.size() < node_cap && t_sim <= 4.0 * t_cfr;   // growth 80%, CFR 20% of the time
+        if (grow) {
+            G.simulate(roots, cum, explorer);
+            explorer = explorer == G_US ? G_THEM : G_US;
+            sims++;
+            t_sim += secs() - now;
+        } else {
+            G.iterate();
+            t_cfr += secs() - now;
+        }
+    }
+    std::vector<double> ua, ta;
+    G.averages(ua, ta);
+    std::vector<double> num(n_moves, 0.0), den(n_moves, 0.0), lf(n_moves, 0.0);
+    G.forward(ua.data(), ta.data());
+    G.backward(ua.data(), ta.data(), 0);
+    for (int h : roots) {
+        const GNode& g = G.nodes[h];
+        for (int a = 0; a < g.n; a++) {
+            num[a] += g.chance * G.nodes[g.first + a].v; den[a] += g.chance;
+            lf[a] += g.chance * G.nodes[g.first + a].leaf;
+        }
+    }
+    for (long long a = 0; a < n_moves; a++) {
+        out_sigma[a] = ua[a];
+        out_q[a] = den[a] > 0 ? num[a] / den[a] : 0;
+        out_leaf[a] = den[a] > 0 ? lf[a] / den[a] : 0;
+        num[a] = 0;
+    }
+    G.backward(ua.data(), ta.data(), 1);
+    for (int h : roots) {
+        const GNode& g = G.nodes[h];
+        for (int a = 0; a < g.n; a++) num[a] += g.chance * G.nodes[g.first + a].v;
+    }
+    for (long long a = 0; a < n_moves; a++) out_qbr[a] = den[a] > 0 ? num[a] / den[a] : 0;
+    long long exp_sets = 0, deep_set = 0, max_ply = 0;
+    for (const GSet& S : G.sets) if (S.expanded) { exp_sets++; deep_set = std::max(deep_set, (long long)S.depth); }
+    for (size_t i = 0; i < G.nodes.size(); i++) {
+        if (G.nodes[i].expanded) continue;
+        max_ply = std::max(max_ply, (long long)G.depth_of((int)i));
+    }
+    stats[0] = (long long)G.nodes.size(); stats[1] = (long long)G.sets.size(); stats[2] = exp_sets;
+    stats[3] = G.iters; stats[4] = G.leaf_evals; stats[5] = sims; stats[6] = max_ply;
+    stats[7] = G.leaf_search_nodes; stats[8] = G.illegal_root; stats[9] = deep_set; stats[10] = G.skipped;
+    return 0;
 }

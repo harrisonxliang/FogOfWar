@@ -37,6 +37,7 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
     # (a Windows .dll would be useless on Linux).
     (dest / 'tracker' / 'cpp').mkdir(parents=True)
     shutil.copy(ROOT / 'tracker' / 'cpp' / 'fowtrack.cpp', dest / 'tracker' / 'cpp' / 'fowtrack.cpp')
+    shutil.copy(ROOT / 'tracker' / 'cpp' / 'gtcfr.inc', dest / 'tracker' / 'cpp' / 'gtcfr.inc')
     # Belief model: likelihood weighting needs the ONNX file (ONNX Runtime is
     # in the arena image). Staged at its REPO-relative path and ALWAYS at the
     # v1 default path too, so entry.py's default --belief resolves no matter

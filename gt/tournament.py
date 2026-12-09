@@ -45,6 +45,10 @@ def bot_argv(name: str):
                 argv += ['--deep-top', '0']
             elif p.startswith('s') and p[1:] in STAGES:
                 argv += ['--stages', STAGES[p[1:]]]
+            elif p.startswith('g') and p[1:].isdigit():     # gtcfr solver, most seconds per move
+                argv += ['--solver', 'gtcfr', '--gt-secs', p[1:]]
+            elif p.startswith('L') and p[1:].isdigit():     # gtcfr leaf depth
+                argv += ['--gt-leaf-depth', p[1:]]
         return argv
     if name == 'v14':
         return [PY, str(ROOT / 'bot/entry.py'), '--belief', BELIEF, '--method', 'A']

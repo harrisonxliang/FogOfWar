@@ -263,6 +263,37 @@ def choose_staged(roots, weights, me, legal, q, repeat_draws, stages, rng, max_n
     return chess.Move.from_uci(best), first, info
 
 
+def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64,
+                 rng=None):
+    """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
+    shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
+    predictive CFR+. Each root move is worth its subgame's value against their best
+    response; ties by the value against their average strategy, then by uci.
+    The tree gets the `top` moves of the one-pass ranking (all boards, expectation) and
+    `n_boards` boards drawn by weight (0 = all moves / all boards).
+    table[uci] = (value vs best response, value vs average, root strategy, initial leaf)."""
+    from gt.gtcfr import gtcfr
+    cand, boards, w = list(legal), roots, list(weights)
+    if top and len(cand) > top:
+        _, first = choose(roots, weights, me, legal, 1.0, repeat_draws)
+        keep = set(sorted(first, key=lambda u: (first[u][1], u), reverse=True)[:top])
+        cand = [m for m in cand if m.uci() in keep]
+    if n_boards and n_boards < len(roots):
+        rng = rng or np.random.default_rng(seed)
+        wa = np.asarray(weights, float)
+        cnt = {}
+        for i in rng.choice(len(roots), size=n_boards, p=wa / wa.sum()):
+            cnt[int(i)] = cnt.get(int(i), 0) + 1
+        idx = sorted(cnt); boards = [roots[i] for i in idx]; w = [float(cnt[i]) for i in idx]
+    fixed = {m.uci(): 0.5 for m in repeat_draws}
+    r = gtcfr(boards, w, me, cand, root_fixed=fixed, seconds=seconds, leaf_depth=leaf_depth,
+              explore=explore, seed=seed)
+    table = {u: (round(r['qbr'][u], 4), round(r['q'][u], 4), round(r['sigma'][u], 3), round(r['leaf'][u], 4))
+             for u in r['qbr']}
+    best = max(r['qbr'], key=lambda u: (round(r['qbr'][u], 6), round(r['q'][u], 6), u))
+    return chess.Move.from_uci(best), table, r['stats']
+
+
 def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_share, rng, score_cap=1536,
                check_mult=1.0):
     """Possible boards to evaluate, merged into (boards, weights).
@@ -322,6 +353,12 @@ def main():
                     help="decision-level deepening, e.g. '0:all:all,3:12:128,5:4:64' (depth:top moves:boards); "
                          "empty = the one-pass leaf below")
     ap.add_argument('--max-nodes', type=int, default=0, help='node cap per board and stage (0 = none)')
+    ap.add_argument('--solver', default='', help="'gtcfr' = growing-tree equilibrium search (gt/gtcfr.py)")
+    ap.add_argument('--gt-secs', type=float, default=6.0, help='gtcfr: most seconds per move')
+    ap.add_argument('--gt-leaf-depth', type=int, default=2, help='gtcfr: kernel search depth at the leaves')
+    ap.add_argument('--gt-explore', type=float, default=0.25, help='gtcfr: exploration share of tree growth')
+    ap.add_argument('--gt-top', type=int, default=8, help='gtcfr: moves given to the tree (0 = all)')
+    ap.add_argument('--gt-boards', type=int, default=64, help='gtcfr: boards in the tree, drawn by weight (0 = all)')
     ap.add_argument('--deep-top', type=int, default=6, help='moves re-checked by the 2-ply king-threat pass (0 = off)')
     ap.add_argument('--deep-boards', type=int, default=64)
     ap.add_argument('--belief', default=str(ROOT / 'belief/B_capmark_int8.onnx'))
@@ -381,7 +418,16 @@ def main():
         prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         deep = {}
-        if stages and remaining > 60:       # low clock: fall back to the one-pass stage
+        if args.solver == 'gtcfr' and remaining > 20:
+            secs = min(args.gt_secs, max(0.3, remaining / 25.0))
+            move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
+                                           args.gt_explore, int(rng.integers(1 << 31)), args.gt_top, args.gt_boards, rng)
+            table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
+            deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
+        elif args.solver == 'gtcfr':
+            move, table = choose(roots, ws, side, legal, 1.0, repeat_draws)
+            deep = {'low_clock': True}
+        elif stages and remaining > 60:       # low clock: fall back to the one-pass stage
             move, table, deep_info = choose_staged(roots, ws, side, legal, args.risk, repeat_draws, stages, rng, args.max_nodes)
             deep = {'stages': deep_info}
         elif stages:
@@ -389,7 +435,7 @@ def main():
             deep = {'stages': deep_info, 'low_clock': True}
         else:
             move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
-        if move is not None and not stages and args.deep_top > 0 and remaining > 20:
+        if move is not None and not stages and not args.solver and args.deep_top > 0 and remaining > 20:
             move, deep = deep_check(roots, ws, side, legal, args.risk, repeat_draws, table, move, rng,
                                     args.deep_top, args.deep_boards)
         if move is None:

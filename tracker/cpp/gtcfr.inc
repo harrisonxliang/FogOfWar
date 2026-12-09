@@ -1,0 +1,438 @@
+// ===================== GT-CFR (Dec 9): growing-tree equilibrium search =====================
+// Included inside fowtrack.cpp's anonymous namespace, after the search kernel.
+//
+// One decision = a two-player zero-sum game over our possible boards (Obscuro-style,
+// one-sided: the opponent knows the board, we do not):
+//   chance: board s with weight w_s
+//   us:     one move for every board we cannot tell apart (an information set);
+//           after our move a and the reply r we observe obs(after a) and obs(after r),
+//           so the next information set is keyed by (parent set, a, obs, obs)
+//   them:   a reply per board (they know it)
+// The tree grows from the root by sampled simulations (GT-CFR): each simulation walks
+// down by the current strategies (the exploring player mixes in uniform exploration)
+// and expands the first unexpanded node it meets. Unexpanded nodes take a leaf value:
+// the kernel's alpha-beta (perfect information from there on) at a fixed depth,
+// converted to our win probability. The tree is solved by predictive CFR+
+// (alternating updates, linearly weighted averages). Values are in [0, 1].
+
+constexpr double G_KING = 50000.0, G_SCALE = 250.0;
+
+inline double g_wp(double cp) {
+    if (cp >= G_KING) return 1.0;
+    if (cp <= -G_KING) return 0.0;
+    cp = std::max(-3000.0, std::min(3000.0, cp));
+    return 1.0 / (1.0 + std::exp(-cp / G_SCALE));
+}
+
+struct GObsKey {
+    int parent, action;
+    u64 o[16];
+    bool operator==(const GObsKey& k) const {
+        return parent == k.parent && action == k.action && std::memcmp(o, k.o, sizeof(o)) == 0;
+    }
+};
+struct GObsKeyHash {
+    size_t operator()(const GObsKey& k) const {
+        u64 h = (u64)(uint32_t)k.parent * 0x9E3779B97F4A7C15ULL ^ (u64)(uint32_t)k.action * 0xC2B2AE3D27D4EB4FULL;
+        for (int i = 0; i < 16; i++) {
+            u64 x = k.o[i] + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+            x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ULL; x ^= x >> 27; x *= 0x94D049BB133111EBULL; x ^= x >> 31;
+            h ^= x;
+        }
+        return (size_t)h;
+    }
+};
+
+// What `side` sees of w (referee.observation): visible mask, own pieces, and the
+// piece types (both colours) on visible squares.
+inline void g_obs(const World& w, int side, u64* o) {
+    const u64 v = vision(w, side);
+    o[0] = v;
+    o[1] = w.occ[side];
+    for (int t = 0; t < 6; t++) o[2 + t] = w.bb[t] & v;
+}
+
+enum { G_US = 0, G_THEM = 1, G_TERM = 2 };
+
+struct GNode {
+    World w;
+    int parent, first, n;   // children [first, first + n) once expanded (n = 0: leaf)
+    int set;                // our information set (G_US nodes); regret offset (G_THEM nodes)
+    int8_t type, expanded;
+    double leaf, chance;    // leaf value; chance weight of the root board
+    double rc, ru, v;       // reach (chance x theirs), reach (ours), value this pass
+};
+
+struct GSet {
+    std::vector<Move> acts;
+    std::vector<int> hists;
+    int off = -1;           // regret offset once expanded
+    int parent = -1, action = -1, depth = 0;
+    bool expanded = false, too_big = false;
+    double ru = 0;          // our reach this pass (identical for every history: perfect recall)
+};
+
+struct GTCFR {
+    int us;
+    int leaf_depth, flags;
+    long long leaf_nodes_cap;
+    double eps;
+    bool perfect = false;   // test mode: key our sets by the full board (perfect information)
+    bool hist_level = true; // grow one history at a time (else whole sets)
+    long long illegal_root = 0;
+    std::mt19937_64 rng;
+    std::vector<GNode> nodes;
+    std::vector<GSet> sets;
+    std::unordered_map<GObsKey, int, GObsKeyHash> set_index;
+    // regrets: ours per set (Q, m, S, sigma), theirs per G_THEM node
+    std::vector<double> uQ, uM, uS, uSig, tQ, tM, tS, tSig;
+    std::vector<double> root_fixed;     // NaN = search; else the value of that root move
+    long long leaf_evals = 0, leaf_search_nodes = 0;
+    int iters = 0;
+    RCtx rc;
+
+    GTCFR(int us_, int depth_, int flags_, double eps_, u64 seed)
+        : us(us_), leaf_depth(depth_), flags(flags_), leaf_nodes_cap(0), eps(eps_), rng(seed) {
+        std::memset(&rc, 0, sizeof(rc));
+    }
+
+    // deadline for growth; leaf_time = seconds spent in leaf searches (cost estimates)
+    Clock::time_point deadline;
+    double leaf_time = 0;
+    long long skipped = 0;
+    double per_leaf() const { return leaf_evals > 0 ? leaf_time / leaf_evals : 2e-4; }
+    double left() const { return std::chrono::duration<double>(deadline - Clock::now()).count(); }
+
+    double leaf_value(const World& w) {
+        leaf_evals++;
+        double t;
+        if (s_terminal(w, us, &t)) return t > 0 ? 1.0 : 0.0;
+        const auto t0 = Clock::now();
+        const double v = leaf_search(w);
+        leaf_time += std::chrono::duration<double>(Clock::now() - t0).count();
+        return v;
+    }
+
+    double leaf_search(const World& w) {
+        std::memset(&rc, 0, sizeof(rc));
+        for (auto& kk : rc.killers) { kk[0] = {-1, -1, -1}; kk[1] = {-1, -1, -1}; }
+        rc.side = us;
+        rc.tt = flags & 1; rc.pvs = flags & 2; rc.nmp = flags & 4; rc.lmr = flags & 8; rc.fut = flags & 16;
+        rc.max_nodes = 0;
+        double best = 0;
+        for (int d = 0; d <= leaf_depth; d++) {      // iterative deepening fills the TT and orders moves
+            rc.max_nodes = (d > 0 && leaf_nodes_cap > 0) ? rc.nodes + leaf_nodes_cap : 0;
+            rc.stop = false;
+            double v = r_search(w, rc, d, -1e18, 1e18, 1, true);
+            if (rc.stop) break;
+            best = v;
+        }
+        leaf_search_nodes += rc.nodes;
+        return g_wp(best);
+    }
+
+    // decided positions (a king is gone or the side to move can take it)
+    bool decided(const World& w, double* val) {
+        double t;
+        if (!s_terminal(w, us, &t)) return false;
+        *val = t > 0 ? 1.0 : 0.0;
+        return true;
+    }
+
+    int add_node(const World& w, int parent, int type, double chance) {
+        GNode g;
+        g.w = w; g.parent = parent; g.first = -1; g.n = 0; g.set = -1; g.type = (int8_t)type; g.expanded = 0;
+        g.leaf = 0; g.chance = chance; g.rc = g.ru = g.v = 0;
+        nodes.push_back(g);
+        return (int)nodes.size() - 1;
+    }
+
+    // Children (G_THEM) of one of our histories, for the set's actions.
+    void expand_hist(int h) {
+        const GSet& S = sets[nodes[h].set];
+        const World w = nodes[h].w;
+        const double ch = nodes[h].chance;
+        std::vector<Move> legal;
+        gen_moves(w, ~0ULL, ~0ULL, legal);
+        const int first = (int)nodes.size();
+        const bool root = S.parent < 0;
+        for (size_t a = 0; a < S.acts.size(); a++) {
+            const Move& m = S.acts[a];
+            bool ok = false;
+            for (const Move& l : legal) if (same_move(l, m)) { ok = true; break; }
+            World c = w;
+            if (ok) push(c, m);
+            int k = add_node(c, h, G_THEM, ch);
+            double val;
+            if (!ok) { nodes[k].type = G_TERM; nodes[k].leaf = 0.0; if (root) illegal_root++; }  // illegal: forfeit
+            else if (root && !std::isnan(root_fixed[a])) { nodes[k].type = G_TERM; nodes[k].leaf = root_fixed[a]; }
+            else if (decided(c, &val)) { nodes[k].type = G_TERM; nodes[k].leaf = val; }
+            else nodes[k].leaf = leaf_value(c);
+        }
+        nodes[h].first = first; nodes[h].n = (int)S.acts.size(); nodes[h].expanded = 1;
+    }
+
+    // History-level growth: the set takes its moves from the first history expanded in it;
+    // its other histories stay leaves (their own leaf value) until a simulation reaches them.
+    void init_set(int s, const World& w) {
+        GSet& S = sets[s];
+        if (S.expanded) return;
+        gen_moves(w, ~0ULL, ~0ULL, S.acts);
+        if (S.acts.empty()) return;
+        S.off = (int)uQ.size();
+        const size_t A = S.acts.size();
+        uQ.resize(uQ.size() + A, 0.0); uM.resize(uM.size() + A, 0.0); uS.resize(uS.size() + A, 0.0);
+        uSig.resize(uSig.size() + A, 1.0 / A);
+        S.expanded = true;
+    }
+
+    void expand_set(int s) {
+        GSet& S = sets[s];
+        if (S.expanded) return;
+        // actions: legal on every board of the set (in FoW they coincide)
+        std::vector<Move> acts;
+        bool first = true;
+        std::vector<Move> legal;
+        for (int h : S.hists) {
+            gen_moves(nodes[h].w, ~0ULL, ~0ULL, legal);
+            if (first) { acts = legal; first = false; continue; }
+            std::vector<Move> keep;
+            for (const Move& m : acts) for (const Move& l : legal) if (same_move(l, m)) { keep.push_back(m); break; }
+            acts.swap(keep);
+        }
+        if (acts.empty()) return;          // leave as leaves
+        S.acts = acts;
+        S.off = (int)uQ.size();
+        const size_t A = acts.size();
+        uQ.resize(uQ.size() + A, 0.0); uM.resize(uM.size() + A, 0.0); uS.resize(uS.size() + A, 0.0);
+        uSig.resize(uSig.size() + A, 1.0 / A);
+        S.expanded = true;
+        std::vector<int> hs = S.hists;     // expand_hist may grow `nodes`, not the list
+        for (int h : hs) expand_hist(h);
+    }
+
+    void expand_them(int k) {
+        GNode& n0 = nodes[k];
+        if (n0.expanded || n0.type != G_THEM) return;
+        const World w = n0.w;
+        const double ch = n0.chance;
+        const int ph = n0.parent;
+        const int pset = nodes[ph].set;
+        const int act = k - nodes[ph].first;
+        u64 o1[8];
+        g_obs(w, us, o1);
+        std::vector<Move> replies;
+        gen_moves(w, ~0ULL, ~0ULL, replies);
+        if (replies.empty()) return;
+        const int first = (int)nodes.size();
+        const int depth = sets[pset].depth + 1;
+        std::vector<int> joined;          // histories that joined an already expanded set
+        for (const Move& r : replies) {
+            World c = w;
+            push(c, r);
+            int h = add_node(c, k, G_US, ch);
+            double val;
+            if (decided(c, &val)) { nodes[h].type = G_TERM; nodes[h].leaf = val; continue; }
+            GObsKey key;
+            key.parent = pset; key.action = act;
+            std::memcpy(key.o, o1, sizeof(o1));
+            g_obs(c, us, key.o + 8);
+            if (perfect) {
+                for (int t = 0; t < 6; t++) key.o[t] = c.bb[t];
+                key.o[6] = c.occ[0]; key.o[7] = c.occ[1]; key.o[8] = c.castling;
+                key.o[9] = (u64)(uint8_t)c.ep; key.o[10] = (u64)k;   // unique per parent node
+                for (int t = 11; t < 16; t++) key.o[t] = 0;
+            }
+            auto it = set_index.find(key);
+            int s;
+            if (it == set_index.end()) {
+                s = (int)sets.size();
+                sets.emplace_back();
+                sets[s].parent = pset; sets[s].action = act; sets[s].depth = depth;
+                set_index.emplace(key, s);
+            } else s = it->second;
+            nodes[h].set = s;
+            sets[s].hists.push_back(h);
+            nodes[h].leaf = leaf_value(c);
+            if (sets[s].expanded && !hist_level) joined.push_back(h);
+        }
+        GNode& n = nodes[k];
+        n.first = first; n.n = (int)replies.size(); n.expanded = 1;
+        n.set = (int)tQ.size();
+        const size_t R = replies.size();
+        tQ.resize(tQ.size() + R, 0.0); tM.resize(tM.size() + R, 0.0); tS.resize(tS.size() + R, 0.0);
+        tSig.resize(tSig.size() + R, 1.0 / R);
+        for (int h : joined) expand_hist(h);
+    }
+
+    // ---- strategies ----
+    static void rm_plus(const double* Q, const double* M, double* sig, size_t A) {
+        double tot = 0;
+        for (size_t a = 0; a < A; a++) { double x = std::max(0.0, Q[a] + M[a]); sig[a] = x; tot += x; }
+        if (tot > 0) for (size_t a = 0; a < A; a++) sig[a] /= tot;
+        else for (size_t a = 0; a < A; a++) sig[a] = 1.0 / A;
+    }
+    void our_strategies() {
+        for (GSet& S : sets) if (S.expanded) rm_plus(&uQ[S.off], &uM[S.off], &uSig[S.off], S.acts.size());
+    }
+    void their_strategies() {
+        for (GNode& n : nodes) if (n.type == G_THEM && n.expanded) rm_plus(&tQ[n.set], &tM[n.set], &tSig[n.set], n.n);
+    }
+
+    // ---- passes (children always have larger indices than parents) ----
+    void forward(const double* usig, const double* tsig) {
+        for (GSet& S : sets) S.ru = 0;
+        for (size_t i = 0; i < nodes.size(); i++) {
+            GNode& g = nodes[i];
+            if (g.parent < 0) { g.rc = g.chance; g.ru = 1.0; }
+            if (g.type == G_US && g.set >= 0) sets[g.set].ru = g.ru;
+            if (!g.expanded) continue;
+            for (int j = 0; j < g.n; j++) {
+                GNode& c = nodes[g.first + j];
+                // below the root, our reach omits the root move: every root move's subtree is
+                // solved (their replies are optimised even under moves we would not play)
+                if (g.type == G_US) { c.rc = g.rc; c.ru = sets[g.set].parent < 0 ? g.ru : g.ru * usig[sets[g.set].off + j]; }
+                else { c.rc = g.rc * tsig[g.set + j]; c.ru = g.ru; }
+            }
+        }
+    }
+    // mode 0: strategies; mode 1: their best response (min)
+    void backward(const double* usig, const double* tsig, int mode) {
+        for (size_t i = nodes.size(); i-- > 0;) {
+            GNode& g = nodes[i];
+            if (!g.expanded) { g.v = g.leaf; continue; }
+            double v = 0;
+            if (g.type == G_US) {
+                const double* s = usig + sets[g.set].off;
+                for (int j = 0; j < g.n; j++) v += s[j] * nodes[g.first + j].v;
+            } else if (mode == 1) {
+                v = 1e18;
+                for (int j = 0; j < g.n; j++) v = std::min(v, nodes[g.first + j].v);
+            } else {
+                const double* s = tsig + g.set;
+                for (int j = 0; j < g.n; j++) v += s[j] * nodes[g.first + j].v;
+            }
+            g.v = v;
+        }
+    }
+
+    void iterate() {
+        iters++;
+        const double wt = (double)iters;
+        // ours
+        our_strategies(); their_strategies();
+        forward(uSig.data(), tSig.data());
+        backward(uSig.data(), tSig.data(), 0);
+        std::vector<double> cf(uQ.size(), 0.0), base(sets.size(), 0.0);
+        for (GNode& g : nodes) {
+            if (g.type != G_US || !g.expanded) continue;
+            const GSet& S = sets[g.set];
+            for (int j = 0; j < g.n; j++) cf[S.off + j] += g.rc * nodes[g.first + j].v;
+            base[g.set] += g.rc * g.v;
+        }
+        for (size_t s = 0; s < sets.size(); s++) {
+            GSet& S = sets[s];
+            if (!S.expanded) continue;
+            for (size_t a = 0; a < S.acts.size(); a++) {
+                double r = cf[S.off + a] - base[s];
+                uQ[S.off + a] = std::max(0.0, uQ[S.off + a] + r);
+                uM[S.off + a] = r;
+                uS[S.off + a] += wt * S.ru * uSig[S.off + a];
+            }
+        }
+        // theirs, against our updated strategies
+        our_strategies();
+        forward(uSig.data(), tSig.data());
+        backward(uSig.data(), tSig.data(), 0);
+        for (GNode& g : nodes) {
+            if (g.type != G_THEM || !g.expanded) continue;
+            const double reach_not_them = g.chance * g.ru, reach_them = g.chance > 0 ? g.rc / g.chance : 0;
+            for (int j = 0; j < g.n; j++) {
+                double r = reach_not_them * (g.v - nodes[g.first + j].v);      // they minimise
+                tQ[g.set + j] = std::max(0.0, tQ[g.set + j] + r);
+                tM[g.set + j] = r;
+                tS[g.set + j] += wt * reach_them * tSig[g.set + j];
+            }
+        }
+    }
+
+    void averages(std::vector<double>& ua, std::vector<double>& ta) {
+        ua.assign(uS.size(), 0.0); ta.assign(tS.size(), 0.0);
+        for (GSet& S : sets) {
+            if (!S.expanded) continue;
+            const size_t A = S.acts.size();
+            double tot = 0;
+            for (size_t a = 0; a < A; a++) tot += uS[S.off + a];
+            for (size_t a = 0; a < A; a++) ua[S.off + a] = tot > 0 ? uS[S.off + a] / tot : 1.0 / A;
+        }
+        for (GNode& g : nodes) {
+            if (g.type != G_THEM || !g.expanded) continue;
+            double tot = 0;
+            for (int j = 0; j < g.n; j++) tot += tS[g.set + j];
+            for (int j = 0; j < g.n; j++) ta[g.set + j] = tot > 0 ? tS[g.set + j] / tot : 1.0 / g.n;
+        }
+    }
+
+    // ---- growth ----
+    int sample(const double* p, int n, double explore) {
+        std::uniform_real_distribution<double> U(0.0, 1.0);
+        if (explore > 0 && U(rng) < explore) return std::uniform_int_distribution<int>(0, n - 1)(rng);
+        double x = U(rng), acc = 0;
+        for (int j = 0; j < n; j++) { acc += p[j]; if (x < acc) return j; }
+        return n - 1;
+    }
+
+    // one simulation from a root board; returns whether anything was expanded
+    bool simulate(const std::vector<int>& roots, const std::vector<double>& cum, int explorer) {
+        std::uniform_real_distribution<double> U(0.0, cum.back());
+        const double x = U(rng);
+        int h = roots[std::upper_bound(cum.begin(), cum.end(), x) - cum.begin()];
+        for (int guard = 0; guard < 200; guard++) {
+            GNode& g = nodes[h];
+            if (g.type != G_US || g.set < 0) return false;
+            GSet& S = sets[g.set];
+            if (hist_level && !g.expanded) {
+                std::vector<Move> legal;
+                gen_moves(g.w, ~0ULL, ~0ULL, legal);
+                if ((double)legal.size() * per_leaf() > left()) return false;
+                const World w = g.w;
+                init_set(g.set, w);
+                if (!sets[nodes[h].set].expanded) return false;
+                expand_hist(h);
+                return true;
+            }
+            if (!S.expanded) {
+                // cost: every history x every move; skip sets that do not fit in the time left
+                std::vector<Move> legal;
+                gen_moves(g.w, ~0ULL, ~0ULL, legal);
+                if (S.too_big || (double)S.hists.size() * legal.size() * per_leaf() > 0.5 * left()) {
+                    S.too_big = true; skipped++;
+                    return false;
+                }
+                expand_set(g.set);
+                return S.expanded;
+            }
+            if (!g.expanded) { expand_hist(h); return true; }
+            int a = sample(&uSig[S.off], (int)S.acts.size(), explorer == G_US ? eps : 0.0);
+            int k = nodes[h].first + a;
+            if (nodes[k].type != G_THEM) return false;
+            if (!nodes[k].expanded) {
+                // their replies (~30 leaves) plus histories joining expanded sets
+                if (40.0 * per_leaf() > left()) return false;
+                expand_them(k);
+                return nodes[k].expanded;
+            }
+            int r = sample(&tSig[nodes[k].set], nodes[k].n, explorer == G_THEM ? eps : 0.0);
+            h = nodes[k].first + r;
+        }
+        return false;
+    }
+
+    int depth_of(int i) const {
+        int d = 0;
+        while (nodes[i].parent >= 0) { i = nodes[i].parent; d++; }
+        return d;
+    }
+};
+
+// ===================== end GT-CFR =====================
