@@ -15,6 +15,10 @@ Each move:
      of outcomes. q = 1 is the plain expectation (risk-neutral); small q judges a
      move by its bad cases (pessimistic). Ties broken by the expectation.
   4. a move that would repeat a position for the third time is worth a draw (0.5)
+  5. the top --deep-top moves are re-checked on --deep-boards boards with a 2-ply
+     opponent search: boards where the move lets our king be taken by force (a quiet
+     check with no escape) count as lost; if any board is marked, every move is
+     re-checked (4 s cap) and the best on those boards is played
 
 Protocol: the arena's (fow / colour base inc / ready / observations / clock).
 
@@ -125,6 +129,64 @@ def in_check(board, side):
     return k is not None and board.is_attacked_by(not side, k)
 
 
+def _deep_pass(sub, me, q, repeat_draws, ranked, deadline):
+    """(flags, keys) for the moves in `ranked` on boards `sub`; None if past deadline."""
+    from gt.solver import KING
+    from bot.cpp_search import cpp_search
+    flags, keys = {}, {}
+    for u in ranked:
+        if time.monotonic() > deadline:
+            return None
+        m = chess.Move.from_uci(u)
+        vals, ws, hit = [], [], 0.0
+        for b, c in sub:
+            if not b.is_pseudo_legal(m):
+                continue
+            b.push(m)
+            v, _ = leaf(b, me)
+            if v > 0 and b.king(not me) is not None and cpp_search(b, not me, 2) >= KING:
+                v = 0.0; hit += c
+            b.pop()
+            vals.append(v); ws.append(c)
+        if not vals:
+            continue
+        vals, ws = np.asarray(vals), np.asarray(ws, float)
+        mean, risk = float(vals @ ws / ws.sum()), cvar(vals, ws, q)
+        if m in repeat_draws:
+            mean = risk = 0.5
+        flags[u] = round(hit / ws.sum(), 3)
+        keys[u] = (round(risk, 6), round(mean, 6), u)
+    return flags, keys
+
+
+def deep_check(roots, weights, me, legal, q, repeat_draws, table, best, rng, top=6, n_boards=64, budget=4.0):
+    """Second pass against forced king loss the capture-only leaf cannot see (e.g. a
+    quiet check with no escape). On `n_boards` boards drawn by weight, a 2-ply opponent
+    search (they move, we reply, they capture) marks boards where a move loses the king
+    by force; those count as 0. The `top` moves by (CVaR, mean) are checked first; if
+    none is marked the first pass's choice stands; otherwise every move is checked
+    (time permitting) and the best by (CVaR, mean) on these boards is played."""
+    t0 = time.monotonic()
+    ranked = sorted(table, key=lambda u: (table[u][0], table[u][1], u), reverse=True)
+    w = np.asarray(weights, float)
+    cnt = {}
+    for i in rng.choice(len(roots), size=n_boards, p=w / w.sum()):
+        cnt[int(i)] = cnt.get(int(i), 0) + 1
+    sub = [(roots[i], c) for i, c in cnt.items()]
+    first = _deep_pass(sub, me, q, repeat_draws, ranked[:top], t0 + budget)
+    info = {'deep_secs': 0.0, 'deep_ext': False}
+    if first is None or not any(first[0].values()):
+        info['deep_secs'] = round(time.monotonic() - t0, 2)
+        return best, info
+    flags, keys = first
+    rest = _deep_pass(sub, me, q, repeat_draws, ranked[top:], t0 + budget)
+    if rest is not None:
+        flags.update(rest[0]); keys.update(rest[1]); info['deep_ext'] = True
+    info.update({'deep_flags': {u: f for u, f in flags.items() if f}, 'deep_secs': round(time.monotonic() - t0, 2)})
+    pick = max(keys, key=lambda u: keys[u])
+    return chess.Move.from_uci(pick), info
+
+
 def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_share, rng, score_cap=1536,
                check_mult=1.0):
     """Possible boards to evaluate, merged into (boards, weights).
@@ -180,6 +242,8 @@ def main():
                          'hidden check 16%% of the time vs 5%% for a random move)')
     ap.add_argument('--check-mult-after', type=float, default=8.0,
                     help='the same right after a check we could see (40%% played)')
+    ap.add_argument('--deep-top', type=int, default=6, help='moves re-checked by the 2-ply king-threat pass (0 = off)')
+    ap.add_argument('--deep-boards', type=int, default=64)
     ap.add_argument('--belief', default=str(ROOT / 'belief/B_capmark_int8.onnx'))
     ap.add_argument('--score-cap', type=int, default=1536)
     ap.add_argument('--seed', type=int, default=0)
@@ -233,6 +297,10 @@ def main():
         prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
+        deep = {}
+        if move is not None and args.deep_top > 0 and remaining > 20:
+            move, deep = deep_check(roots, ws, side, legal, args.risk, repeat_draws, table, move, rng,
+                                    args.deep_top, args.deep_boards)
         if move is None:
             move = legal[0]
         seen[(last_obs, move.uci())] = seen.get((last_obs, move.uci()), 0) + 1
@@ -243,7 +311,7 @@ def main():
             weighter.record_move(move.uci())
         print('move ' + move.uci(), flush=True)
         print('[lean-json] ' + json.dumps({'move': move.uci(), 'roots': len(roots), 'S': tracker.size(),
-                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'check_boards': info['check_boards'], 'mult': mult, 'table': table}),
+                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'check_boards': info['check_boards'], 'mult': mult, **deep, 'table': table}),
               file=sys.stderr, flush=True)
 
 

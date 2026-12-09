@@ -1,0 +1,265 @@
+[
+ {
+  "game": "games1/lean_q20_r512__v11__2.json",
+  "plies": 45,
+  "kind": "walked into"
+ },
+ {
+  "game": "games1/lean_q20_r512__v14N__0.json",
+  "plies": 77,
+  "kind": "escapable"
+ },
+ {
+  "game": "games1/lean_q20_r512__v14N__2.json",
+  "plies": 89,
+  "kind": "escapable"
+ },
+ {
+  "game": "games1/lean_q20_r512__v14__4.json",
+  "plies": 55,
+  "kind": "escapable"
+ },
+ {
+  "game": "games1/v14N__lean_q20_r512__3.json",
+  "plies": 52,
+  "kind": "escapable"
+ },
+ {
+  "game": "games1/v14N__lean_q20_r512__5.json",
+  "plies": 56,
+  "kind": "escapable"
+ },
+ {
+  "game": "games1/v14__lean_q20_r512__3.json",
+  "plies": 80,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 3
+ },
+ {
+  "game": "games1/v14__lean_q20_r512__7.json",
+  "plies": 38,
+  "kind": "inescapable",
+  "quiet": false,
+  "prevent_exists": false,
+  "d2_flags_played": true,
+  "n_prevent": 0
+ },
+ {
+  "game": "games1/v8__lean_q20_r512__1.json",
+  "plies": 56,
+  "kind": "inescapable",
+  "quiet": false,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 14
+ },
+ {
+  "game": "games1/v8__lean_q20_r512__3.json",
+  "plies": 72,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 1
+ },
+ {
+  "game": "games2/lean_q20_r512__v11__0.json",
+  "plies": 81,
+  "kind": "escapable"
+ },
+ {
+  "game": "games2/lean_q20_r512__v11__4.json",
+  "plies": 43,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 24
+ },
+ {
+  "game": "games2/lean_q20_r512__v14N__4.json",
+  "plies": 21,
+  "kind": "walked into"
+ },
+ {
+  "game": "games2/lean_q20_r512__v8__2.json",
+  "plies": 109,
+  "kind": "walked into"
+ },
+ {
+  "game": "games2/v14N__lean_q20_r512__3.json",
+  "plies": 44,
+  "kind": "walked into"
+ },
+ {
+  "game": "games2/v14__lean_q20_r512__3.json",
+  "plies": 82,
+  "kind": "escapable"
+ },
+ {
+  "game": "games2/v14__lean_q20_r512__5.json",
+  "plies": 72,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 6
+ },
+ {
+  "game": "games2/v14__lean_q20_r512__7.json",
+  "plies": 22,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 2
+ },
+ {
+  "game": "games2/v8__lean_q20_r512__5.json",
+  "plies": 42,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/lean_q20_r512__v11__2.json",
+  "plies": 63,
+  "kind": "walked into"
+ },
+ {
+  "game": "games3/lean_q20_r512__v14N__2.json",
+  "plies": 57,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 3
+ },
+ {
+  "game": "games3/lean_q20_r512__v14N__6.json",
+  "plies": 45,
+  "kind": "inescapable",
+  "quiet": false,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 13
+ },
+ {
+  "game": "games3/lean_q20_r512__v8__8.json",
+  "plies": 139,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/v11__lean_q20_r512__1.json",
+  "plies": 22,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 20
+ },
+ {
+  "game": "games3/v11__lean_q20_r512__5.json",
+  "plies": 18,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/v11__lean_q20_r512__9.json",
+  "plies": 104,
+  "kind": "walked into"
+ },
+ {
+  "game": "games3/v14N__lean_q20_r512__11.json",
+  "plies": 44,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/v14N__lean_q20_r512__3.json",
+  "plies": 98,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__1.json",
+  "plies": 50,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": false,
+  "n_prevent": 1
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__11.json",
+  "plies": 20,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 17
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__15.json",
+  "plies": 76,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 8
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__3.json",
+  "plies": 26,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 6
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__5.json",
+  "plies": 50,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__7.json",
+  "plies": 44,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": false,
+  "d2_flags_played": true,
+  "n_prevent": 0
+ },
+ {
+  "game": "games3/v14__lean_q20_r512__9.json",
+  "plies": 32,
+  "kind": "escapable"
+ },
+ {
+  "game": "games3/v8__lean_q20_r512__3.json",
+  "plies": 124,
+  "kind": "walked into"
+ },
+ {
+  "game": "games3/v8__lean_q20_r512__9.json",
+  "plies": 50,
+  "kind": "inescapable",
+  "quiet": true,
+  "prevent_exists": true,
+  "d2_flags_played": true,
+  "d2_passes_a_preventer": true,
+  "n_prevent": 12
+ }
+]
