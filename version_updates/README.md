@@ -7,6 +7,7 @@ shipped, and how the version did in the arena.
 
 | Note | Arena label | Built from | Live (EST) | Games | W-L-D | White / Black | Avg opp | Perf | Elo | One line |
 |---|---|---|---|---|---|---|---|---|---|---|
+| [v18.md](v18.md) | v18 candidate (built Dec 8 21:30 EST, ZIP SHA `bf800067...`, not uploaded) | main `bdc678a` | - | - | - | - | - | - | - | v17 + score_cap 4096 (180+2 A/B 15-7-1 pooled) + Stockfish fast path sf_raw (180+2 A/B 16-7-1); breadth clip, round admission, clock profiles, conversion, two temperatures, exact recapture risk tested and left off |
 | (CHANGELOG Dec 8 rows) | v17 candidate (built Dec 8 14:40 EST, ZIP SHA `a62e8e3c...`, not uploaded) | main `7672aba` | - | - | - | - | - | - | - | v16 + keep_top 0.85 + 1...c5 + audit line + anti-repetition when winning + terminal_value 2500 (A/B 15-9); conversion / two temperatures / exact recapture risk tested and left off; score_cap 4096, round admission, time profiles in 180+2 A/B |
 | [v16.md](v16.md) | v16 (candidate, built Dec 7 22:40 EST, not yet uploaded) | main after `5ecd7b6` | - | - | - | - | - | - | - | parked worlds (true world kept on 99.7% of moves vs 94.3% on 12 arena games) + king-capture value cap (self-play 22-13) |
 | [v15.md](v15.md) | v15 | `9d75159` | Dec 7 16:42 - 21:03 | 26 | 10-14-2 (42%) | 7-6-0 / 3-8-2 | 1536 | 1457 | 1557 -> 1536 | likelihood-ordered tracker cap: true world kept on 96.3% of moves in v14's lost games vs 82.4%; Elo-model -2.6 games (1.0 SE), not a regression |
