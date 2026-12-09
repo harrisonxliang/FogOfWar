@@ -843,6 +843,141 @@ double s_search(const World& w, SearchCtx& ctx, int depth, double alpha, double 
     }
     return best;
 }
+// ===================== root search (Dec 9): one call per board ===============
+// Scores EVERY given root move on one board to the same depth, sharing a
+// transposition table across moves and iterations. Same leaves as s_search
+// (s_qsearch, fixed-perspective minimax for ctx side), plus: iterative
+// deepening, TT (best move + bounds), TT/capture/killer/history ordering,
+// principal-variation (null-window) search, and optionally null-move pruning
+// and late-move reductions. flags: 1 TT, 2 PVS, 4 null move, 8 LMR.
+struct TTEntry { u64 key; double val; int16_t depth; uint8_t flag; uint8_t gen; Move best; };
+enum { TT_EXACT = 0, TT_LOWER = 1, TT_UPPER = 2 };
+constexpr int TT_BITS = 18;
+static std::vector<TTEntry> g_tt;
+static uint8_t g_gen = 0;
+static long long g_qnodes = 0, g_qcalls = 0;
+
+struct RCtx {
+    int side; long long nodes, max_nodes; bool stop, tt, pvs, nmp, lmr, fut;
+    Move killers[64][2];
+    int history[2][64][64];
+};
+
+inline bool same_move(const Move& a, const Move& b) { return a.from == b.from && a.to == b.to && a.promo == b.promo; }
+inline u64 world_key(const World& w) { return (u64)WorldHash()(w); }
+inline bool r_quiet(const World& w, const Move& m) {
+    if (m.promo >= 0 || type_at(w, m.to) >= 0) return false;
+    if (m.to == w.ep && (w.bb[PAWN] & bit(m.from))) return false;
+    return true;
+}
+
+double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, int ply, bool allow_null) {
+    c.nodes++;
+    if (c.max_nodes > 0 && c.nodes > c.max_nodes) { c.stop = true; return 0; }
+    double terminal;
+    if (s_terminal(w, c.side, &terminal)) return terminal;
+    if (depth <= 0) {
+        SearchCtx q{c.side, true, 0};
+        double v = s_qsearch(w, q, alpha, beta, S_QDEPTH);
+        c.nodes += q.nodes; g_qnodes += q.nodes; g_qcalls++;
+        return v;
+    }
+    const bool maximizing = (int)w.turn == c.side;
+    const double a0 = alpha, b0 = beta;
+    const u64 key = c.tt ? world_key(w) : 0;
+    TTEntry* e = c.tt ? &g_tt[key & ((1ULL << TT_BITS) - 1)] : nullptr;
+    Move tt_move{-1, -1, -1};
+    if (e && e->gen == g_gen && e->key == key) {
+        tt_move = e->best;
+        if (e->depth >= depth) {
+            if (e->flag == TT_EXACT) return e->val;
+            if (e->flag == TT_LOWER && e->val >= beta) return e->val;
+            if (e->flag == TT_UPPER && e->val <= alpha) return e->val;
+        }
+    }
+    const int mover_king = lsb(w.bb[KING] & w.occ[w.turn]);
+    const bool evade = attacked_by(w, mover_king, !w.turn);
+    if (c.nmp && allow_null && !evade && depth >= 3 && ply > 1
+        && (w.occ[w.turn] & ~(w.bb[PAWN] | w.bb[KING]))) {
+        World n = w; n.turn = !n.turn; n.ep = -1;
+        const int R = depth >= 6 ? 3 : 2;
+        if (maximizing) {
+            double v = r_search(n, c, depth - 1 - R, beta - 1, beta, ply + 1, false);
+            if (c.stop) return 0;
+            if (v >= beta) return beta;
+        } else {
+            double v = r_search(n, c, depth - 1 - R, alpha, alpha + 1, ply + 1, false);
+            if (c.stop) return 0;
+            if (v <= alpha) return alpha;
+        }
+    }
+    std::vector<Move> mv;
+    gen_moves(w, ~0ULL, ~0ULL, mv);
+    if (mv.empty()) return maximizing ? -S_WIN : S_WIN;
+    const int k = std::min(ply, 63);
+    // Futility (frontier): at depth 1, outside evasions, a quiet move cannot lift a
+    // static eval that is a margin short of the window; such moves are skipped.
+    bool futile = false;
+    if (c.fut && depth == 1 && !evade) {
+        const double stand = s_eval(w, c.side, true), margin = 2.0 * S_PIECE[PAWN];
+        futile = maximizing ? (stand + margin <= alpha) : (stand - margin >= beta);
+    }
+    std::vector<std::pair<double, int>> order(mv.size());
+    for (size_t i = 0; i < mv.size(); i++) {
+        const Move& m = mv[i];
+        double s;
+        if (same_move(m, tt_move)) s = 1e9;
+        else if (!r_quiet(w, m)) s = 1e6 + s_order_key(w, m) + (m.promo == QUEEN ? 5e4 : 0);
+        else if (same_move(m, c.killers[k][0])) s = 9e5;
+        else if (same_move(m, c.killers[k][1])) s = 8e5;
+        else s = c.history[w.turn][m.from][m.to];
+        order[i] = {s, (int)i};
+    }
+    std::stable_sort(order.begin(), order.end(), [](const std::pair<double, int>& a, const std::pair<double, int>& b) { return a.first > b.first; });
+    double best = maximizing ? -1e18 : 1e18;
+    Move best_m = mv[order[0].second];
+    int n = 0;
+    for (const auto& oi : order) {
+        const Move& m = mv[oi.second];
+        const bool quiet = r_quiet(w, m);
+        if (futile && quiet && n > 0) continue;
+        World child = w;
+        push(child, m);
+        double v;
+        if (n == 0 || !c.pvs) {
+            v = r_search(child, c, depth - 1, alpha, beta, ply + 1, true);
+        } else {
+            int red = 0;
+            if (c.lmr && quiet && !evade && depth >= 3 && n >= 3 && oi.first < 8e5)
+                red = (n >= 8 && depth >= 5) ? 2 : 1;
+            if (maximizing) {
+                v = r_search(child, c, depth - 1 - red, alpha, alpha + 1, ply + 1, true);
+                if (!c.stop && red && v > alpha) v = r_search(child, c, depth - 1, alpha, alpha + 1, ply + 1, true);
+                if (!c.stop && v > alpha && v < beta) v = r_search(child, c, depth - 1, alpha, beta, ply + 1, true);
+            } else {
+                v = r_search(child, c, depth - 1 - red, beta - 1, beta, ply + 1, true);
+                if (!c.stop && red && v < beta) v = r_search(child, c, depth - 1, beta - 1, beta, ply + 1, true);
+                if (!c.stop && v < beta && v > alpha) v = r_search(child, c, depth - 1, alpha, beta, ply + 1, true);
+            }
+        }
+        if (c.stop) return 0;
+        n++;
+        if (maximizing ? v > best : v < best) { best = v; best_m = m; }
+        if (maximizing) alpha = std::max(alpha, v); else beta = std::min(beta, v);
+        if (alpha >= beta) {
+            if (quiet) {
+                if (!same_move(m, c.killers[k][0])) { c.killers[k][1] = c.killers[k][0]; c.killers[k][0] = m; }
+                c.history[w.turn][m.from][m.to] += depth * depth;
+            }
+            break;
+        }
+    }
+    if (e) {
+        e->key = key; e->val = best; e->depth = (int16_t)depth; e->gen = g_gen; e->best = best_m;
+        e->flag = best <= a0 ? TT_UPPER : (best >= b0 ? TT_LOWER : TT_EXACT);
+    }
+    return best;
+}
 // ===================== end search kernel (P3, David) =======================
 
 }  // namespace
@@ -895,6 +1030,69 @@ FT_API double ft_search(const unsigned long long* fields, int side, int depth,
     if (nodes_out) *nodes_out = ctx.nodes;
     return value;
 }
+
+// Root search (Dec 9): every given root move on ONE board (us to move), each
+// searched to the same depth after the move, from `side`'s perspective (pass
+// the opponent to mirror cpp_search(child, opponent, depth)). Iterative
+// deepening 0..depth; the node budget stops a deeper iteration, and out holds
+// the deepest COMPLETED iteration (depth 0 always completes). out_static gets
+// s_eval(child, side, fog=false). Illegal moves: FT_BREADTH_ILLEGAL.
+// Returns the completed depth.
+FT_API int ft_root_search(const unsigned long long* fields, int side, const signed char* moves,
+                          long long n_moves, int depth, long long max_nodes, int flags,
+                          double* out, double* out_static, long long* nodes_out) {
+    if (g_tt.empty()) g_tt.assign(1ULL << TT_BITS, TTEntry{0, 0, -1, 0, 0, {-1, -1, -1}});
+    if (++g_gen == 0) { for (auto& e : g_tt) e.gen = 0; g_gen = 1; }
+    World w = from_fields(fields);
+    static RCtx c;
+    std::memset(&c, 0, sizeof(c));
+    for (auto& kk : c.killers) { kk[0] = {-1, -1, -1}; kk[1] = {-1, -1, -1}; }
+    c.side = side ? WHITE : BLACK;
+    c.tt = flags & 1; c.pvs = flags & 2; c.nmp = flags & 4; c.lmr = flags & 8; c.fut = flags & 16;
+    // flags >> 8: root window margin in eval units (0 = every root move exact). Moves
+    // worse than the board's best by more than the margin get a bound at the margin.
+    const double margin = (double)(flags >> 8);
+    const bool root_max = (int)w.turn == c.side;
+    std::vector<Move> legal;
+    gen_moves(w, ~0ULL, ~0ULL, legal);
+    std::vector<int> ok(n_moves, 0);
+    std::vector<World> kids(n_moves);
+    for (long long i = 0; i < n_moves; i++) {
+        const Move m{moves[i * 3], moves[i * 3 + 1], moves[i * 3 + 2]};
+        for (const Move& l : legal) if (same_move(l, m)) { ok[i] = 1; break; }
+        if (!ok[i]) { out[i] = -1e300; out_static[i] = 0; continue; }
+        kids[i] = w; push(kids[i], m);
+        out_static[i] = s_eval(kids[i], c.side, false);
+    }
+    std::vector<double> cur(n_moves, 0.0);
+    std::vector<long long> ord;
+    for (long long i = 0; i < n_moves; i++) if (ok[i]) ord.push_back(i);
+    int done = -1;
+    for (int d = 0; d <= depth; d++) {
+        c.max_nodes = d == 0 ? 0 : max_nodes;
+        c.stop = false;
+        if (d > 0 && margin > 0)          // best first, by the previous iteration
+            std::stable_sort(ord.begin(), ord.end(), [&](long long a, long long b) {
+                return root_max ? out[a] > out[b] : out[a] < out[b]; });
+        double best = root_max ? -1e18 : 1e18;
+        for (size_t j = 0; j < ord.size() && !c.stop; j++) {
+            const long long i = ord[j];
+            double lo = -1e18, hi = 1e18;
+            if (d > 0 && margin > 0 && j > 0 && std::abs(best) < S_WIN / 2) {
+                if (root_max) lo = best - margin; else hi = best + margin;
+            }
+            cur[i] = r_search(kids[i], c, d, lo, hi, 1, true);
+            if (root_max ? cur[i] > best : cur[i] < best) best = cur[i];
+        }
+        if (c.stop) break;
+        for (long long i = 0; i < n_moves; i++) if (ok[i]) out[i] = cur[i];
+        done = d;
+    }
+    if (nodes_out) *nodes_out = c.nodes;
+    return done;
+}
+
+FT_API void ft_qstats(long long* out) { out[0] = g_qnodes; out[1] = g_qcalls; g_qnodes = g_qcalls = 0; }
 
 // Breadth pass (P3, Dec 3): quiescence value of every (world, our-move) pair over
 // an ARBITRARY world list, in one call. The planner's rounds search 16-32 sampled
