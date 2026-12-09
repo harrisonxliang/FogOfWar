@@ -1,0 +1,147 @@
+22 decisions in 11 games
+
+lean_q20_r512_s1__v11__2.json move 18 played d2f4 (true net -6, best +0); safe alt g2f1; S=3633 roots=164; logged danger 12%
+   stage 0 (cvar, mean, danger): played (0.1495, 0.5608, 0.164)  safe (0.3492, 0.3896, 0.0);  danger on all roots 16%
+   depth 3: ranks before m 11 s 1; boards 67, threat coverage 16%; m (0.1426, 0.5766, 0.164)  s (0.2995, 0.4126, 0.0);  deep sees loss on threat boards 1.0  val threat/other 0.0525670707725377/0.6998900253407435
+   depth 5: ranks before m 6 s 1; boards 53, threat coverage 16%; m None  s (0.285, 0.4029, 0.047);  deep sees loss on threat boards None  val threat/other None/None
+   full depth 5 on all roots: m (0.1524, 0.5887, 0.164)  s (0.2482, 0.3974, 0.047); sees loss on threat boards 1.0
+   truth depth 5: {'d2f4': 0.0477, 'g2f1': 0.325};  replay pick g2f1
+
+lean_q20_r512_s1__v14N__2.json move 10 played d3d1 (true net -2, best -0); safe alt None; S=211 roots=90; logged danger 58%
+   (replay: move or safe alternative missing)
+
+lean_q20_r512_s1__v14__0.json move 38 played e2d3 (true net -5, best -0); safe alt e2e4; S=24243 roots=216; logged danger 22%
+   stage 0 (cvar, mean, danger): played (0.1296, 0.2871, 0.297)  safe (0.1405, 0.2038, 0.031);  danger on all roots 30%
+   depth 3: ranks before m 2 s 1; boards 91, threat coverage 21%; m (0.1264, 0.2818, 0.227)  s (0.1198, 0.1891, 0.094);  deep sees loss on threat boards 1.0  val threat/other 0.14154535370200377/0.32195438435309226
+   depth 5: ranks before m 1 s 2; boards 53, threat coverage 39%; m (0.0889, 0.2346, 0.438)  s (0.0431, 0.1639, 0.281);  deep sees loss on threat boards 0.84  val threat/other 0.130323040538686/0.29258581250191057
+   full depth 5 on all roots: m (0.0974, 0.2494, 0.387)  s (0.0754, 0.1676, 0.242); sees loss on threat boards 0.9605263157894737
+   truth depth 5: {'e2d3': 0.0417, 'e2e4': 0.1747};  replay pick e2d3
+
+random__lean_q20_r512_s1__1.json move 17 played h6h5 (true net -3, best +5); safe alt a1f1; S=71 roots=68; logged danger 71%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.695)  safe (1.0, 1.0, 0.035);  danger on all roots 70%
+   depth 3: ranks before m 1 s 23; boards 46, threat coverage 67%; m (1.0, 1.0, 0.312)  s None;  deep sees loss on threat boards 0.46511627906976744  val threat/other 0.9999671573509487/0.999976788324697
+   depth 5: ranks before m 1 s None; boards 34, threat coverage 69%; m (1.0, 1.0, 0.047)  s None;  deep sees loss on threat boards 0.06818181818181818  val threat/other 0.9999736699407862/0.9999791546983166
+   full depth 5 on all roots: m (1.0, 1.0, 0.062)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.0898876404494382
+   truth depth 5: {'h6h5': 1.0, 'a1f1': 1.0};  replay pick h6h5
+
+random__lean_q20_r512_s1__1.json move 18 played h5h4 (true net -3, best +5); safe alt a1a2; S=26 roots=26; logged danger 94%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.926)  safe (1.0, 1.0, 0.0);  danger on all roots 93%
+   depth 3: ranks before m 1 s 12; boards 24, threat coverage 95%; m (1.0, 1.0, 0.633)  s (1.0, 1.0, 0.0);  deep sees loss on threat boards 0.6639344262295082  val threat/other 0.9999666318308205/0.9999822754608222
+   depth 5: ranks before m 1 s 12; boards 22, threat coverage 94%; m (1.0, 1.0, 0.391)  s None;  deep sees loss on threat boards 0.4166666666666667  val threat/other 0.9999708695605533/0.9999822754608222
+   full depth 5 on all roots: m (1.0, 1.0, 0.27)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.2911392405063291
+   truth depth 5: {'h5h4': 1.0, 'a1a2': 1.0};  replay pick h5h4
+
+random__lean_q20_r512_s1__1.json move 19 played h4h3 (true net -2, best +5); safe alt a1a2; S=32 roots=32; logged danger 92%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.922)  safe (1.0, 1.0, 0.0);  danger on all roots 92%
+   depth 3: ranks before m 1 s 16; boards 29, threat coverage 90%; m (1.0, 1.0, 0.727)  s None;  deep sees loss on threat boards 0.808695652173913  val threat/other 0.9999667329914951/0.9999813457139295
+   depth 5: ranks before m 1 s None; boards 27, threat coverage 91%; m (1.0, 1.0, 0.234)  s None;  deep sees loss on threat boards 0.25862068965517243  val threat/other 0.9999726391350513/0.9999859822233331
+   full depth 5 on all roots: m (1.0, 1.0, 0.332)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.3601694915254237
+   truth depth 5: {'h4h3': 1.0, 'a1a2': 1.0};  replay pick h4h3
+
+random__lean_q20_r512_s1__1.json move 24 played h7h8 (true net -3, best +5); safe alt a1f1; S=36 roots=35; logged danger 80%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.848)  safe (1.0, 1.0, 0.0);  danger on all roots 85%
+   depth 3: ranks before m 1 s 25; boards 31, threat coverage 81%; m (1.0, 1.0, 0.672)  s None;  deep sees loss on threat boards 0.7980769230769231  val threat/other 0.9999644684411382/0.9999761151275987
+   depth 5: ranks before m 1 s None; boards 23, threat coverage 91%; m (1.0, 1.0, 0.406)  s None;  deep sees loss on threat boards 0.4482758620689655  val threat/other 0.9999722101867123/0.9999839228166975
+   full depth 5 on all roots: m (1.0, 1.0, 0.402)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.4608294930875576
+   truth depth 5: {'h7h8': 1.0, 'a1f1': 1.0};  replay pick h7h8
+
+random__lean_q20_r512_s1__1.json move 25 played h8h7 (true net -3, best +5); safe alt a1f1; S=34 roots=33; logged danger 78%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.793)  safe (1.0, 1.0, 0.0);  danger on all roots 79%
+   depth 3: ranks before m 1 s 25; boards 29, threat coverage 77%; m (1.0, 1.0, 0.68)  s None;  deep sees loss on threat boards 0.797979797979798  val threat/other 0.9999627364440813/0.9999751980872954
+   depth 5: ranks before m 1 s None; boards 20, threat coverage 86%; m (1.0, 1.0, 0.484)  s None;  deep sees loss on threat boards 0.5454545454545454  val threat/other 0.9999675317653518/0.9999787910170977
+   full depth 5 on all roots: m (1.0, 1.0, 0.438)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.5073891625615764
+   truth depth 5: {'h8h7': 1.0, 'a1f1': 1.0};  replay pick h8h7
+
+random__lean_q20_r512_s1__1.json move 26 played h7h8 (true net -2, best +5); safe alt a1f1; S=34 roots=34; logged danger 81%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.797)  safe (1.0, 1.0, 0.0);  danger on all roots 80%
+   depth 3: ranks before m 1 s 25; boards 29, threat coverage 86%; m (1.0, 1.0, 0.727)  s None;  deep sees loss on threat boards 0.7909090909090909  val threat/other 0.9999635601041348/0.9999716471214168
+   depth 5: ranks before m 1 s None; boards 24, threat coverage 75%; m (1.0, 1.0, 0.609)  s None;  deep sees loss on threat boards 0.7291666666666666  val threat/other 0.999968217290536/0.9999747392216886
+   full depth 5 on all roots: m (1.0, 1.0, 0.559)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.6274509803921569
+   truth depth 5: {'h7h8': 1.0, 'a1f1': 1.0};  replay pick h7h8
+
+random__lean_q20_r512_s1__1.json move 27 played h8h7 (true net -2, best +5); safe alt a1f1; S=34 roots=33; logged danger 80%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.77)  safe (1.0, 1.0, 0.0);  danger on all roots 77%
+   depth 3: ranks before m 1 s 25; boards 31, threat coverage 76%; m (1.0, 1.0, 0.742)  s None;  deep sees loss on threat boards 0.8247422680412371  val threat/other 0.9999629027649959/0.9999714968672975
+   depth 5: ranks before m 1 s None; boards 24, threat coverage 81%; m (1.0, 1.0, 0.438)  s None;  deep sees loss on threat boards 0.5192307692307693  val threat/other 0.9999693015345258/0.9999766015500962
+   full depth 5 on all roots: m (1.0, 1.0, 0.492)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.5583756345177665
+   truth depth 5: {'h8h7': 1.0, 'a1f1': 1.0};  replay pick h8h7
+
+random__lean_q20_r512_s1__1.json move 28 played h7h8 (true net -2, best +5); safe alt a1f1; S=34 roots=32; logged danger 79%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.793)  safe (1.0, 1.0, 0.0);  danger on all roots 79%
+   depth 3: ranks before m 1 s 25; boards 32, threat coverage 74%; m (1.0, 1.0, 0.758)  s None;  deep sees loss on threat boards 0.8526315789473684  val threat/other 0.9999638404075962/0.9999725571491456
+   depth 5: ranks before m 1 s None; boards 23, threat coverage 78%; m (1.0, 1.0, 0.688)  s None;  deep sees loss on threat boards 0.78  val threat/other 0.9999652925975113/0.9999753682314191
+   full depth 5 on all roots: m (1.0, 1.0, 0.578)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.6798029556650246
+   truth depth 5: {'h7h8': 1.0, 'a1f1': 1.0};  replay pick h7h8
+
+random__lean_q20_r512_s1__1.json move 29 played h8h7 (true net -2, best +5); safe alt a1f1; S=34 roots=34; logged danger 72%
+   stage 0 (cvar, mean, danger): played (1.0, 1.0, 0.777)  safe (1.0, 1.0, 0.0);  danger on all roots 78%
+   depth 3: ranks before m 1 s 28; boards 29, threat coverage 83%; m (1.0, 1.0, 0.758)  s None;  deep sees loss on threat boards 0.9150943396226415  val threat/other 0.9999611145698896/0.9999755019816099
+   depth 5: ranks before m 1 s None; boards 22, threat coverage 80%; m (1.0, 1.0, 0.078)  s None;  deep sees loss on threat boards 0.09803921568627451  val threat/other 0.9999690795127547/0.9999753094096049
+   full depth 5 on all roots: m (1.0, 1.0, 0.105)  s (1.0, 1.0, 0.0); sees loss on threat boards 0.135678391959799
+   truth depth 5: {'h8h7': 1.0, 'a1f1': 1.0};  replay pick h8h7
+
+v11__lean_q20_r512_s1__3.json move 8 played g7g6 (true net -2, best +0); safe alt a5a4; S=22064 roots=146; logged danger 2%
+   stage 0 (cvar, mean, danger): played (0.459, 0.5143, 0.012)  safe (0.4676, 0.5147, 0.004);  danger on all roots 1%
+   depth 3: ranks before m 5 s 1; boards 64, threat coverage 2%; m (0.438, 0.5031, 0.016)  s (0.3999, 0.4688, 0.0);  deep sees loss on threat boards 1.0  val threat/other 0.2807987229266034/0.5337223204068126
+   depth 5: ranks before m 6 s 12; boards 32, threat coverage 2%; m None  s None;  deep sees loss on threat boards None  val threat/other None/None
+   full depth 5 on all roots: m (0.4406, 0.5004, 0.016)  s (0.3969, 0.464, 0.004); sees loss on threat boards 1.0
+   truth depth 5: {'g7g6': 0.2974, 'a5a4': 0.4557};  replay pick d8d7
+
+v11__lean_q20_r512_s1__3.json move 29 played g7h7 (true net -2, best -0); safe alt g7f8; S=324 roots=123; logged danger 49%
+   stage 0 (cvar, mean, danger): played (0.1433, 0.4183, 0.5)  safe (0.2052, 0.2376, 0.004);  danger on all roots 50%
+   depth 3: ranks before m 2 s 1; boards 54, threat coverage 41%; m (0.1479, 0.4651, 0.414)  s (0.0277, 0.1602, 0.414);  deep sees loss on threat boards 1.0  val threat/other 0.15653311254335256/0.6889552554979209
+   depth 5: ranks before m 1 s 8; boards 39, threat coverage 45%; m (0.1396, 0.4446, 0.453)  s None;  deep sees loss on threat boards 1.0  val threat/other 0.14823394118598796/0.6926097969684989
+   full depth 5 on all roots: m (0.1428, 0.4226, 0.5)  s (0.0273, 0.0971, 0.809); sees loss on threat boards 1.0
+   truth depth 5: {'g7h7': 0.1573, 'g7f8': 0.2511};  replay pick g7h7
+
+v11__lean_q20_r512_s1__3.json move 55 played e2e1q (true net -8, best +0); safe alt f8h8; S=294 roots=170; logged danger 16%
+   stage 0 (cvar, mean, danger): played (0.9392, 0.9873, 0.152)  safe (0.9092, 0.9725, 0.02);  danger on all roots 15%
+   depth 3: ranks before m 1 s 3; boards 83, threat coverage 17%; m (0.9063, 0.9809, 0.141)  s (0.8743, 0.97, 0.023);  deep sees loss on threat boards 0.8181818181818182  val threat/other 0.859736366845704/0.9989642034204811
+   depth 5: ranks before m 3 s 5; boards 47, threat coverage 16%; m (0.9356, 0.9868, 0.125)  s None;  deep sees loss on threat boards 0.8  val threat/other 0.8982236719822548/0.9995717008237968
+   full depth 5 on all roots: m (0.943, 0.9883, 0.125)  s (0.918, 0.9802, 0.012); sees loss on threat boards 0.8205128205128205
+   truth depth 5: {'e2e1q': 0.9855, 'f8h8': 0.9855};  replay pick f8f1
+
+v11__lean_q20_r512_s1__5.json move 35 played d2d1q (true net -3, best +1); safe alt d2d1r; S=176 roots=108; logged danger 48%
+   stage 0 (cvar, mean, danger): played (0.9994, 0.9997, 0.473)  safe (0.9993, 0.9995, 0.0);  danger on all roots 47%
+   depth 3: ranks before m 1 s 2; boards 55, threat coverage 51%; m (0.9996, 0.9998, 0.234)  s (0.9995, 0.9996, 0.0);  deep sees loss on threat boards 0.46153846153846156  val threat/other 0.9996172441246647/0.9999122680138851
+   depth 5: ranks before m 1 s 3; boards 39, threat coverage 47%; m (0.9997, 0.9998, 0.047)  s (0.9996, 0.9997, 0.0);  deep sees loss on threat boards 0.1  val threat/other 0.999661668924405/0.9999482423973065
+   full depth 5 on all roots: m (0.9997, 0.9998, 0.055)  s (0.9996, 0.9997, 0.0); sees loss on threat boards 0.11570247933884298
+   truth depth 5: {'d2d1q': 0.9997, 'd2d1r': 0.9996};  replay pick d2d1q
+
+v14N__lean_q20_r512_s1__3.json move 19 played a8b8 (true net -3, best -1); safe alt a8a6; S=100000 roots=226; logged danger 2%
+   stage 0 (cvar, mean, danger): played (0.8399, 0.8815, 0.016)  safe (0.8556, 0.8898, 0.016);  danger on all roots 2%
+   depth 3: ranks before m 5 s 1; boards 92, threat coverage 4%; m (0.8275, 0.8796, 0.016)  s (0.8455, 0.8923, 0.016);  deep sees loss on threat boards 0.4  val threat/other 0.7638507508399748/0.8854008946197879
+   depth 5: ranks before m 6 s 1; boards 54, threat coverage 0%; m None  s (0.8297, 0.8875, 0.0);  deep sees loss on threat boards None  val threat/other None/None
+   full depth 5 on all roots: m (0.8258, 0.8842, 0.016)  s (0.8326, 0.8927, 0.016); sees loss on threat boards 0.75
+   truth depth 5: {'a8b8': 0.6458, 'a8a6': 0.6476};  replay pick e7d8
+
+v14__lean_q20_r512_s1__3.json move 23 played g7h8 (true net -2, best -1); safe alt g7f8; S=412 roots=128; logged danger 2%
+   stage 0 (cvar, mean, danger): played (0.7128, 0.7757, 0.023)  safe (0.716, 0.7781, 0.02);  danger on all roots 2%
+   depth 3: ranks before m 2 s 1; boards 60, threat coverage 5%; m (0.6543, 0.7457, 0.047)  s (0.6609, 0.7503, 0.047);  deep sees loss on threat boards 1.0  val threat/other 0.5669332329049881/0.7514888971254219
+   depth 5: ranks before m 2 s 1; boards 37, threat coverage 5%; m (0.6225, 0.7262, 0.062)  s (0.6268, 0.722, 0.062);  deep sees loss on threat boards 1.0  val threat/other 0.5797277051385279/0.7415786380777755
+   full depth 5 on all roots: m (0.6341, 0.7132, 0.031)  s (0.6336, 0.711, 0.027); sees loss on threat boards 0.6666666666666666
+   truth depth 5: {'g7h8': 0.575, 'g7f8': 0.5788};  replay pick e6d4
+
+v14__lean_q20_r512_s1__3.json move 25 played f6e4 (true net -3, best -2); safe alt None; S=8 roots=32; logged danger 4%
+   (replay: move or safe alternative missing)
+
+v14__lean_q20_r512_s1__5.json move 23 played f8e8 (true net -7, best -1); safe alt g8g7; S=3363 roots=185; logged danger 4%
+   stage 0 (cvar, mean, danger): played (0.3656, 0.4826, 0.056)  safe (0.4217, 0.4852, 0.016);  danger on all roots 6%
+   depth 3: ranks before m 2 s 1; boards 59, threat coverage 4%; m (0.3762, 0.4822, 0.039)  s (0.3684, 0.4585, 0.039);  deep sees loss on threat boards 1.0  val threat/other 0.1026924677961533/0.49463917820862363
+   depth 5: ranks before m 1 s 2; boards 39, threat coverage 8%; m (0.3012, 0.4644, 0.078)  s (0.4117, 0.4699, 0.016);  deep sees loss on threat boards 1.0  val threat/other 0.13782657167253642/0.48395760909432234
+   full depth 5 on all roots: m (0.3382, 0.4775, 0.058)  s (0.364, 0.4574, 0.047); sees loss on threat boards 1.0
+   truth depth 5: {'f8e8': 0.0309, 'g8g7': 0.2701};  replay pick g8g7
+
+v8__lean_q20_r512_s1__1.json move 26 played f8e8 (true net -3, best -1); safe alt f8e8; S=1 roots=256; logged danger 3%
+   stage 0 (cvar, mean, danger): played (0.3382, 0.4484, 0.023)  safe (0.3382, 0.4484, 0.023);  danger on all roots 2%
+   depth 3: ranks before m 1 s 1; boards 98, threat coverage 1%; m (0.3187, 0.415, 0.008)  s (0.3187, 0.415, 0.008);  deep sees loss on threat boards 1.0  val threat/other 0.22454044168279766/0.4152622234222529
+   depth 5: ranks before m 1 s 1; boards 55, threat coverage 5%; m (0.2726, 0.4157, 0.047)  s (0.2726, 0.4157, 0.047);  deep sees loss on threat boards 1.0  val threat/other 0.16234804700142558/0.4217845697219487
+   full depth 5 on all roots: m (0.3097, 0.4139, 0.02)  s (0.3097, 0.4139, 0.02); sees loss on threat boards 0.8333333333333334
+   truth depth 5: {'f8e8': 0.1604};  replay pick f8e8
+
+v8__lean_q20_r512_s1__5.json move 19 played c8b8 (true net -3, best +0); safe alt f6g8; S=98 roots=126; logged danger 82%
+   stage 0 (cvar, mean, danger): played (0.0248, 0.0409, 0.855)  safe (0.067, 0.1038, 0.035);  danger on all roots 86%
+   depth 3: ranks before m 6 s 1; boards 63, threat coverage 84%; m (0.0244, 0.0387, 0.852)  s (0.0544, 0.0827, 0.031);  deep sees loss on threat boards 0.9907407407407407  val threat/other 0.033378472550019085/0.08768318934092513
+   depth 5: ranks before m 2 s 1; boards 30, threat coverage 91%; m (0.0242, 0.0339, 0.922)  s (0.0244, 0.0613, 0.516);  deep sees loss on threat boards 1.0  val threat/other 0.0298507806058833/0.09151893978065533
+   full depth 5 on all roots: m (0.0223, 0.0372, 0.871)  s (0.0203, 0.0593, 0.516); sees loss on threat boards 0.9863013698630136
+   truth depth 5: {'c8b8': 0.0253, 'f6g8': 0.026};  replay pick f6g8
