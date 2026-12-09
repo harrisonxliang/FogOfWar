@@ -187,6 +187,82 @@ def deep_check(roots, weights, me, legal, q, repeat_draws, table, best, rng, top
     return chess.Move.from_uci(pick), info
 
 
+PRUNE = dict(lmr_moves=2, lmr_base=1.0, lmr_div=1.75)     # 'LMR strong': regret 0.0016 vs exact at depth 5
+
+
+def parse_stages(spec):
+    """'0:all:all,3:12:128,5:4:64' -> [(depth, top moves or None, boards or None), ...]."""
+    out = []
+    for part in spec.split(','):
+        d, k, n = part.split(':')
+        out.append((int(d), None if k == 'all' else int(k), None if n == 'all' else int(n)))
+    return out
+
+
+def stage_values(boards, me, moves, depth, max_nodes=0):
+    """Per board: (win prob for us, opponent gain in pawns) of each move after a `depth`-ply
+    search (kernel root search, opponent's perspective as in leaf()); NaN where illegal."""
+    from gt.solver import wp, KING
+    from gt.rsearch import root_search, encode_moves, FLAGS_FAST
+    enc = encode_moves(moves)
+    V = np.full((len(boards), len(moves)), np.nan); G = np.zeros_like(V)
+    for i, b in enumerate(boards):
+        v, st, _, _ = root_search(b, not me, moves, depth, max_nodes=max_nodes, flags=FLAGS_FAST, enc=enc)
+        ok = v > -1e299
+        val = np.where(v >= KING, 0.0, np.where(v <= -KING, 1.0, wp(-v)))
+        # gt.solver.wp(-q) = 1 / (1 + exp(q / CP_SCALE)) with CP_SCALE 250 (checked in stage_check)
+        V[i, ok] = val[ok]
+        G[i, ok] = np.where(v[ok] >= KING, 15.0, np.maximum(0.0, (v[ok] - st[ok]) / 100.0))
+    return V, G
+
+
+def rank_moves(V, G, w, moves, q, repeat_draws):
+    """table[uci] = (cvar, mean, danger) over the boards where the move is legal."""
+    table = {}
+    for j, m in enumerate(moves):
+        ok = ~np.isnan(V[:, j])
+        if not ok.any():
+            continue
+        vals, ws = V[ok, j], w[ok]
+        mean = float(vals @ ws / ws.sum()); risk = cvar(vals, ws, q)
+        danger = float((G[ok, j] >= 2) @ ws / ws.sum())
+        if m in repeat_draws:
+            mean = risk = 0.5
+        table[m.uci()] = (round(risk, 4), round(mean, 4), round(danger, 3))
+    return table
+
+
+def choose_staged(roots, weights, me, legal, q, repeat_draws, stages, rng, max_nodes=0):
+    """Decision-level deepening: stage after stage, the best `top` moves so far (by CVaR,
+    then mean) are searched `depth` plies deep on `boards` boards drawn by weight; the
+    deepest stage decides. Returns (move, first-stage table, per-stage info)."""
+    w_all = np.asarray(weights, float)
+    cand = list(legal); first = None; info = []; table = {}
+    for depth, top, n_boards in stages:
+        if table:
+            ranked = sorted(table, key=lambda u: (table[u][0], table[u][1], u), reverse=True)
+            keep = set(ranked[:top]) if top else set(ranked)
+            cand = [m for m in cand if m.uci() in keep]
+        if n_boards and n_boards < len(roots):
+            cnt = {}
+            for i in rng.choice(len(roots), size=n_boards, p=w_all / w_all.sum()):
+                cnt[int(i)] = cnt.get(int(i), 0) + 1
+            idx = sorted(cnt); boards = [roots[i] for i in idx]; w = np.asarray([cnt[i] for i in idx], float)
+        else:
+            boards, w = roots, w_all
+        t0 = time.monotonic()
+        V, G = stage_values(boards, me, cand, depth, max_nodes)
+        table = rank_moves(V, G, w, cand, q, repeat_draws)
+        if first is None:
+            first = table
+        info.append({'depth': depth, 'moves': len(cand), 'boards': len(boards), 'secs': round(time.monotonic() - t0, 2),
+                     'top': sorted(table.items(), key=lambda kv: (kv[1][0], kv[1][1]), reverse=True)[:3]})
+    if not table:
+        return None, first or {}, info
+    best = max(table, key=lambda u: (table[u][0], table[u][1], u))
+    return chess.Move.from_uci(best), first, info
+
+
 def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_share, rng, score_cap=1536,
                check_mult=1.0):
     """Possible boards to evaluate, merged into (boards, weights).
@@ -242,6 +318,10 @@ def main():
                          'hidden check 16%% of the time vs 5%% for a random move)')
     ap.add_argument('--check-mult-after', type=float, default=8.0,
                     help='the same right after a check we could see (40%% played)')
+    ap.add_argument('--stages', default='',
+                    help="decision-level deepening, e.g. '0:all:all,3:12:128,5:4:64' (depth:top moves:boards); "
+                         "empty = the one-pass leaf below")
+    ap.add_argument('--max-nodes', type=int, default=0, help='node cap per board and stage (0 = none)')
     ap.add_argument('--deep-top', type=int, default=6, help='moves re-checked by the 2-ply king-threat pass (0 = off)')
     ap.add_argument('--deep-boards', type=int, default=64)
     ap.add_argument('--belief', default=str(ROOT / 'belief/B_capmark_int8.onnx'))
@@ -260,6 +340,10 @@ def main():
     import gt.solver  # noqa: F401  (load the C++ kernel during init)
     from gt.relax_tracker import RelaxStream
     tracker = CppTracker(side, cap=100_000, seed=args.seed, time_budget=1.5)
+    stages = parse_stages(args.stages) if args.stages else None
+    if stages:
+        from gt.rsearch import set_prune
+        set_prune(**PRUNE)
     relax = RelaxStream(side) if args.relax > 0 else None
     weighter = make_weighter(args.belief, side)
     weighter.topk, weighter.topk_random = True, 128
@@ -296,9 +380,13 @@ def main():
                                      args.relax, rng, args.score_cap, check_mult=mult)
         prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
-        move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
         deep = {}
-        if move is not None and args.deep_top > 0 and remaining > 20:
+        if stages:
+            move, table, deep_info = choose_staged(roots, ws, side, legal, args.risk, repeat_draws, stages, rng, args.max_nodes)
+            deep = {'stages': deep_info}
+        else:
+            move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
+        if move is not None and not stages and args.deep_top > 0 and remaining > 20:
             move, deep = deep_check(roots, ws, side, legal, args.risk, repeat_draws, table, move, rng,
                                     args.deep_top, args.deep_boards)
         if move is None:

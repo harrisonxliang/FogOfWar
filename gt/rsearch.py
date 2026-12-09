@@ -44,3 +44,17 @@ def root_search(board, persp, moves, depth, max_nodes=0, flags=FLAGS_FAST, enc=N
     done = lib.ft_root_search(fields_from_board(board), int(bool(persp)), enc if enc is not None else encode_moves(moves),
                               n, int(depth), int(max_nodes), int(flags), out, st, ctypes.byref(nodes))
     return np.frombuffer(out, dtype=np.float64).copy(), np.frombuffer(st, dtype=np.float64).copy(), done, nodes.value
+
+
+PRUNE_KEYS = ('lmr_depth', 'lmr_moves', 'lmr_base', 'lmr_div', 'nmp_depth', 'nmp_r', 'nmp_div',
+              'fut_depth', 'fut_margin', 'lmp_depth', 'lmp_base', 'qsee')
+PRUNE_DEFAULT = dict(lmr_depth=3, lmr_moves=3, lmr_base=0.75, lmr_div=2.25, nmp_depth=3, nmp_r=2, nmp_div=6,
+                     fut_depth=1, fut_margin=200, lmp_depth=0, lmp_base=3, qsee=0)
+
+
+def set_prune(**kw):
+    """Set the kernel's pruning dials (unspecified ones take PRUNE_DEFAULT)."""
+    lib = _get()
+    p = dict(PRUNE_DEFAULT, **kw)
+    lib.ft_set_prune.argtypes = [ctypes.POINTER(ctypes.c_double)]
+    lib.ft_set_prune((ctypes.c_double * len(PRUNE_KEYS))(*[float(p[k]) for k in PRUNE_KEYS]))

@@ -13,6 +13,7 @@
 // C ABI for ctypes (no pybind11/pyo3: the arena builds offline with g++ 12).
 // C++17 only.
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -857,6 +858,22 @@ static std::vector<TTEntry> g_tt;
 static uint8_t g_gen = 0;
 static long long g_qnodes = 0, g_qcalls = 0;
 
+// Pruning dials (ft_set_prune), the same rules for every move type:
+//  lmr_depth, lmr_moves: reduce quiet moves from move number lmr_moves on, at depth >= lmr_depth
+//  lmr_base, lmr_div:    reduction = floor(lmr_base + ln(depth) * ln(move number) / lmr_div), >= 1
+//  nmp_depth, nmp_r, nmp_div: null move at depth >= nmp_depth, R = nmp_r + depth / nmp_div
+//  fut_depth, fut_margin: frontier futility at depth <= fut_depth, margin fut_margin * depth
+//  lmp_depth, lmp_base:  late-move pruning: at depth <= lmp_depth skip quiet moves after lmp_base + depth^2
+//  qsee: in the leaf capture search, skip captures by a more valuable piece onto a defended square
+struct Prune {
+    double lmr_depth = 3, lmr_moves = 3, lmr_base = 0.75, lmr_div = 2.25;
+    double nmp_depth = 3, nmp_r = 2, nmp_div = 6;
+    double fut_depth = 1, fut_margin = 200;
+    double lmp_depth = 0, lmp_base = 3;
+    double qsee = 0;
+};
+static Prune g_prune;
+
 struct RCtx {
     int side; long long nodes, max_nodes; bool stop, tt, pvs, nmp, lmr, fut;
     Move killers[64][2];
@@ -871,6 +888,61 @@ inline bool r_quiet(const World& w, const Move& m) {
     return true;
 }
 
+// s_qsearch plus the optional qsee rule (identical when g_prune.qsee == 0).
+double r_qsearch(const World& w, SearchCtx& ctx, double alpha, double beta, int qdepth) {
+    ctx.nodes++;
+    double terminal;
+    if (s_terminal(w, ctx.side, &terminal)) return terminal;
+    const bool maximizing = (int)w.turn == ctx.side;
+    const double stand = s_eval(w, ctx.side, true);
+    if (qdepth <= 0) return stand;
+    const int mover_king = lsb(w.bb[KING] & w.occ[w.turn]);
+    const bool evade = attacked_by(w, mover_king, !w.turn);
+    if (!evade) {
+        if (maximizing) { if (stand >= beta) return stand; alpha = std::max(alpha, stand); }
+        else { if (stand <= alpha) return stand; beta = std::min(beta, stand); }
+    }
+    std::vector<Move> mv;
+    if (!evade && w.ep > 0)
+        gen_moves(w, w.bb[PAWN] & w.occ[w.turn], bit(w.ep), mv);
+    std::vector<Move> more;
+    gen_moves(w, ~0ULL, evade ? ~0ULL : w.occ[!w.turn], more);
+    mv.insert(mv.end(), more.begin(), more.end());
+    if (!evade) {
+        gen_moves(w, w.bb[PAWN] & w.occ[w.turn],
+                  (w.turn == WHITE ? RANK8 : RANK1) & ~(w.occ[0] | w.occ[1]),
+                  more);
+        mv.insert(mv.end(), more.begin(), more.end());
+    }
+    if (mv.empty()) {
+        if (!evade) return stand;
+        return maximizing ? -S_WIN : S_WIN;
+    }
+    s_order_captures_first(w, mv);
+    double best = evade ? (maximizing ? -1e18 : 1e18) : stand;
+    const double DELTA_MARGIN = S_PIECE[PAWN];
+    for (const Move& m : mv) {
+        int victim = type_at(w, m.to);
+        if (!evade && S_DELTA_ON && victim != KING) {
+            double gain = (victim < 0 ? 0.0 : S_PIECE[victim]) + DELTA_MARGIN;
+            if (maximizing) { if (stand + gain <= alpha) break; }
+            else { if (stand - gain >= beta) break; }
+        }
+        if (!evade && g_prune.qsee > 0 && victim >= 0 && victim != KING) {
+            int att = type_at(w, m.from);
+            if (att >= 0 && att != KING && S_PIECE[att] > S_PIECE[victim] + 1e-9
+                && attacked_by(w, m.to, !w.turn)) continue;
+        }
+        World child = w;
+        push(child, m);
+        double v = r_qsearch(child, ctx, alpha, beta, qdepth - 1);
+        if (maximizing) { best = std::max(best, v); alpha = std::max(alpha, v); }
+        else { best = std::min(best, v); beta = std::min(beta, v); }
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
 double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, int ply, bool allow_null) {
     c.nodes++;
     if (c.max_nodes > 0 && c.nodes > c.max_nodes) { c.stop = true; return 0; }
@@ -878,7 +950,7 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
     if (s_terminal(w, c.side, &terminal)) return terminal;
     if (depth <= 0) {
         SearchCtx q{c.side, true, 0};
-        double v = s_qsearch(w, q, alpha, beta, S_QDEPTH);
+        double v = r_qsearch(w, q, alpha, beta, S_QDEPTH);
         c.nodes += q.nodes; g_qnodes += q.nodes; g_qcalls++;
         return v;
     }
@@ -897,10 +969,10 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
     }
     const int mover_king = lsb(w.bb[KING] & w.occ[w.turn]);
     const bool evade = attacked_by(w, mover_king, !w.turn);
-    if (c.nmp && allow_null && !evade && depth >= 3 && ply > 1
+    if (c.nmp && allow_null && !evade && depth >= (int)g_prune.nmp_depth && ply > 1
         && (w.occ[w.turn] & ~(w.bb[PAWN] | w.bb[KING]))) {
         World n = w; n.turn = !n.turn; n.ep = -1;
-        const int R = depth >= 6 ? 3 : 2;
+        const int R = (int)(g_prune.nmp_r + depth / std::max(1.0, g_prune.nmp_div));
         if (maximizing) {
             double v = r_search(n, c, depth - 1 - R, beta - 1, beta, ply + 1, false);
             if (c.stop) return 0;
@@ -918,8 +990,8 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
     // Futility (frontier): at depth 1, outside evasions, a quiet move cannot lift a
     // static eval that is a margin short of the window; such moves are skipped.
     bool futile = false;
-    if (c.fut && depth == 1 && !evade) {
-        const double stand = s_eval(w, c.side, true), margin = 2.0 * S_PIECE[PAWN];
+    if (c.fut && depth <= (int)g_prune.fut_depth && !evade) {
+        const double stand = s_eval(w, c.side, true), margin = g_prune.fut_margin * depth;
         futile = maximizing ? (stand + margin <= alpha) : (stand - margin >= beta);
     }
     std::vector<std::pair<double, int>> order(mv.size());
@@ -941,6 +1013,8 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
         const Move& m = mv[oi.second];
         const bool quiet = r_quiet(w, m);
         if (futile && quiet && n > 0) continue;
+        if (c.fut && g_prune.lmp_depth > 0 && depth <= (int)g_prune.lmp_depth && quiet && !evade
+            && n >= (int)(g_prune.lmp_base + depth * depth)) continue;
         World child = w;
         push(child, m);
         double v;
@@ -948,8 +1022,10 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
             v = r_search(child, c, depth - 1, alpha, beta, ply + 1, true);
         } else {
             int red = 0;
-            if (c.lmr && quiet && !evade && depth >= 3 && n >= 3 && oi.first < 8e5)
-                red = (n >= 8 && depth >= 5) ? 2 : 1;
+            if (c.lmr && quiet && !evade && depth >= (int)g_prune.lmr_depth && n >= (int)g_prune.lmr_moves && oi.first < 8e5) {
+                red = (int)(g_prune.lmr_base + std::log((double)depth) * std::log((double)n + 1) / g_prune.lmr_div);
+                red = std::max(1, std::min(red, depth - 1));
+            }
             if (maximizing) {
                 v = r_search(child, c, depth - 1 - red, alpha, alpha + 1, ply + 1, true);
                 if (!c.stop && red && v > alpha) v = r_search(child, c, depth - 1, alpha, alpha + 1, ply + 1, true);
@@ -1092,6 +1168,12 @@ FT_API int ft_root_search(const unsigned long long* fields, int side, const sign
     return done;
 }
 
+FT_API void ft_set_prune(const double* p) {
+    g_prune.lmr_depth = p[0]; g_prune.lmr_moves = p[1]; g_prune.lmr_base = p[2]; g_prune.lmr_div = p[3];
+    g_prune.nmp_depth = p[4]; g_prune.nmp_r = p[5]; g_prune.nmp_div = p[6];
+    g_prune.fut_depth = p[7]; g_prune.fut_margin = p[8]; g_prune.lmp_depth = p[9]; g_prune.lmp_base = p[10];
+    g_prune.qsee = p[11];
+}
 FT_API void ft_qstats(long long* out) { out[0] = g_qnodes; out[1] = g_qcalls; g_qnodes = g_qcalls = 0; }
 
 // Breadth pass (P3, Dec 3): quiescence value of every (world, our-move) pair over
