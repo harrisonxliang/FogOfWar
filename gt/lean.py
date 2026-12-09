@@ -381,9 +381,12 @@ def main():
         prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         deep = {}
-        if stages:
+        if stages and remaining > 60:       # low clock: fall back to the one-pass stage
             move, table, deep_info = choose_staged(roots, ws, side, legal, args.risk, repeat_draws, stages, rng, args.max_nodes)
             deep = {'stages': deep_info}
+        elif stages:
+            move, table, deep_info = choose_staged(roots, ws, side, legal, args.risk, repeat_draws, stages[:1], rng)
+            deep = {'stages': deep_info, 'low_clock': True}
         else:
             move, table = choose(roots, ws, side, legal, args.risk, repeat_draws)
         if move is not None and not stages and args.deep_top > 0 and remaining > 20:

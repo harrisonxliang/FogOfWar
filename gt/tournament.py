@@ -29,6 +29,9 @@ WORKTREES = Path('/tmp/claude-1000/s/398233321973/scratchpad/wt')
 OLD = {'v11': 'a4e7981', 'v8': 'd75f2ba'}   # git worktree add --detach WORKTREES/<ref> <ref>
 
 
+STAGES = {'1': '0:all:all,3:12:128,5:4:64'}    # lean_q.._s1: decision-level deepening
+
+
 def bot_argv(name: str):
     """lean_q<NN>[_r<roots>] | v14 | v14N | v11 | v8 | baseline | random"""
     if name.startswith('lean_q'):
@@ -38,6 +41,10 @@ def bot_argv(name: str):
         for p in parts[2:]:
             if p.startswith('r'):
                 argv += ['--roots', p[1:]]
+            elif p == 'd0':                 # one pass, no 2-ply king-threat check
+                argv += ['--deep-top', '0']
+            elif p.startswith('s') and p[1:] in STAGES:
+                argv += ['--stages', STAGES[p[1:]]]
         return argv
     if name == 'v14':
         return [PY, str(ROOT / 'bot/entry.py'), '--belief', BELIEF, '--method', 'A']
