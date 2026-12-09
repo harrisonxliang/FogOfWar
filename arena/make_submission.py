@@ -94,7 +94,7 @@ def stage(dest: Path, checkpoint: Path) -> list[Path]:
     return sorted(p for p in dest.rglob('*') if p.is_file())
 
 
-def handshake(dest: Path) -> None:
+def handshake(dest: Path, checkpoint: Path) -> None:
     """Start the staged bot, send the header, expect 'ready' within 15 s."""
     # The staged tree carries the LINUX engine; for the local handshake point
     # the bot at the dev-tree binary for this OS so the engine path is proven.
@@ -115,6 +115,12 @@ def handshake(dest: Path) -> None:
     # broken import still answers 'ready' (packaging audit Dec 3).
     if '[bot] belief weighting: ON' not in err:
         raise SystemExit(f'staged bot booted WITHOUT belief weighting: {err[-2000:]}')
+    # Dec 9: the backend must match the checkpoint we staged. v15-v18 were built
+    # with the default checkpoint (checkpoints/v1/belief.onnx = the Nov 23 planes
+    # model) and shipped it in place of capmark; 'ON' alone could not tell.
+    want = 'CapmarkWeighter' if 'capmark' in checkpoint.name.lower() else 'BeliefWeighter'
+    if f'belief weighting: ON ({want},' not in err:
+        raise SystemExit(f'staged bot loaded the wrong belief backend (want {want}): {err[-2000:]}')
     if '[bot] tracker:' not in err:
         raise SystemExit(f'staged bot booted WITHOUT a tracker banner: {err[-2000:]}')
     if (dest / 'stockfish').exists() and '[bot] eval: stockfish' not in err:
@@ -125,7 +131,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=ROOT / 'dist' / 'fow_submission.zip')
     parser.add_argument('--checkpoint', type=Path,
-                        default=Path('checkpoints/v1/belief.onnx'),
+                        default=Path('belief/B_capmark_int8.onnx'),
                         help='ONNX belief model to ship (staged at the v1 '
                              'default path regardless, so entry.py finds it)')
     args = parser.parse_args()
@@ -141,7 +147,7 @@ def main():
                     info.external_attr = 0o755 << 16
                 with open(path, 'rb') as fh:
                     zf.writestr(info, fh.read(), zipfile.ZIP_DEFLATED)
-        handshake(staging)  # after zipping, so its __pycache__ isn't shipped
+        handshake(staging, args.checkpoint)  # after zipping, so its __pycache__ isn't shipped
     import hashlib
     digest = hashlib.sha256(args.out.read_bytes()).hexdigest()
     size = args.out.stat().st_size

@@ -216,7 +216,11 @@ def main():
         weighter.topk = cfg.belief_topk > 0
         weighter.topk_random = int(cfg.belief_topk_random)
     if weighter is not None:
-        print('[bot] belief weighting: ON', file=sys.stderr, flush=True)
+        # Dec 9: name the backend + file. The ZIP stages whatever --checkpoint
+        # make_submission got at checkpoints/v1/belief.onnx, so 'ON' alone could
+        # not tell the planes model (checkpoints/v1, Nov 23) from capmark.
+        print(f'[bot] belief weighting: ON ({type(weighter).__name__}, {args.belief})',
+              file=sys.stderr, flush=True)
     if cfg.eval_mode == 'stockfish':
         # Start the engine during init (15 s allowed, ~0.4 s needed) so the
         # first move pays nothing and the banner is in the handshake stderr.
