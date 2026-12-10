@@ -293,6 +293,9 @@ def diverse_subset(boards, weights, side, k):
     return picks, list(mass)
 
 
+LAST_GTCFR = None
+
+
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
                  rng=None, q=1.0, leaf='kernel', sched=None):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
@@ -323,6 +326,8 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
     fixed = {m.uci(): 0.5 for m in repeat_draws}
     r = gtcfr(boards, w, me, cand, root_fixed=fixed, seconds=seconds, leaf_depth=leaf_depth,
               explore=explore, seed=seed, leaf=leaf, **(sched or {}))
+    global LAST_GTCFR
+    LAST_GTCFR = (r, cand, list(w))           # diagnostics (gt/solver_check.py)
     V = r['board']; wv = np.asarray(w, float)
     table = {}
     for j, m in enumerate(cand):
@@ -410,6 +415,9 @@ def main():
     ap.add_argument('--gt-sched', default='', choices=('', 'obscuro'),
                     help="gtcfr schedule: '' = one thread, 80%% growth / 20%% CFR, averaged strategy; 'obscuro' = CFR "
                          "and growth in two threads, last 25%% of the budget CFR only, last iterate")
+    ap.add_argument('--gt-explore-rule', default='rr', choices=('rr', 'obscuro'),
+                    help="gtcfr growth: 'rr' = --gt-top shortlist grown round robin + eps exploration; 'obscuro' = all "
+                         "legal moves, Obscuro's exploring rule (1/2 support-uniform + 1/2 PUCT with variance), pure init")
     ap.add_argument('--gt-diverse', action='store_true',
                     help='gtcfr: pick the tree boards by weighted coverage of opponent placements (else draw by weight)')
     ap.add_argument('--gt-boards', type=int, default=64, help='gtcfr: boards in the tree, drawn by weight (0 = all)')
@@ -483,12 +491,14 @@ def main():
         deep = {}
         if args.solver == 'gtcfr' and remaining > 20:
             secs = min(args.gt_secs, max(0.3, remaining / 25.0))
+            sched = dict(threads=True, final_frac=0.25, last_iterate=True) if args.gt_sched == 'obscuro' else {}
+            if args.gt_explore_rule == 'obscuro':
+                sched['explore_mode'] = 1
             move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
-                                           args.gt_explore, int(rng.integers(1 << 31)), top=args.gt_top,
+                                           args.gt_explore, int(rng.integers(1 << 31)),
+                                           top=0 if args.gt_explore_rule == 'obscuro' else args.gt_top,
                                            n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk,
-                                           leaf=args.gt_leaf,
-                                           sched=dict(threads=True, final_frac=0.25, last_iterate=True)
-                                           if args.gt_sched == 'obscuro' else None)
+                                           leaf=args.gt_leaf, sched=sched or None)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':

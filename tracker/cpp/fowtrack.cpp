@@ -1281,7 +1281,7 @@ FT_API void ft_qsearch_batch(const unsigned long long* fields, long long n_world
 FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, long long n_boards, int side,
                     const signed char* moves, long long n_moves, const double* root_fixed, const double* params,
                     double* out_sigma, double* out_q, double* out_qbr, double* out_leaf, long long* stats,
-                    double* out_board) {
+                    double* out_board, double* out_extra) {
     if (g_tt.empty()) g_tt.assign(1ULL << TT_BITS, TTEntry{0, 0, -1, 0, 0, {-1, -1, -1}});
     if (++g_gen == 0) { for (auto& e : g_tt) e.gen = 0; g_gen = 1; }
     const auto t0 = Clock::now();
@@ -1297,6 +1297,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     const double final_frac = std::min(0.9, std::max(0.0, params[15]));    // last part of the budget: CFR only
     const bool last_iterate = params[16] != 0;                             // play the last iterate, not the average
     const bool threaded = params[17] != 0;                                 // CFR and growth in two threads
+    G.explore_mode = (int)params[19];
     G.root_fixed.assign(root_fixed, root_fixed + n_moves);
     G.deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget));
     G.nodes.reserve(1 << 16);
@@ -1332,6 +1333,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         }
     }
     const auto secs = [&]() { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+    if (G.explore_mode == 1) G.iterate();     // CFR must traverse the root before growth may descend
     double t_cfr = 0, t_sim = 0;
     long long sims = 0;
     const int min_iters = (int)params[8];
@@ -1344,12 +1346,16 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         std::thread grower([&]() {
             int ex = G_US;
             while (secs() < grow_until && (long long)G.nodes.size() < node_cap) {
-                waiting.store(true);
-                std::lock_guard<std::mutex> lk(mu);
-                waiting.store(false);
-                G.simulate(roots, cum, ex);
+                bool ok;
+                {
+                    waiting.store(true);
+                    std::lock_guard<std::mutex> lk(mu);
+                    waiting.store(false);
+                    ok = G.simulate(roots, cum, ex);
+                }
                 ex = ex == G_US ? G_THEM : G_US;
                 sims++;
+                if (!ok) std::this_thread::yield();      // e.g. reached a node CFR has not traversed yet
             }
             grow_done.store(true);
         });
@@ -1378,9 +1384,44 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
             t_cfr += secs() - now;
         }
     }
+    // diagnostics (out_extra): per-board values against their best response now, then the Nash gap
+    // per root move (our best response vs their strategy, our strategy vs their best response),
+    // then optionally params[18] more seconds of CFR on the frozen tree and the gap again.
+    // Layout: [boards x moves before] [gap_br_us m] [gap_br_them m] [after: br_us m] [br_them m]
+    auto play_strats = [&](std::vector<double>& u, std::vector<double>& t) {
+        if (last_iterate) { G.our_strategies(); G.their_strategies(); u = G.uSig; t = G.tSig; }
+        else G.averages(u, t);
+    };
+    auto diag = [&](double* per_board, double* br_us, double* br_them) {
+        std::vector<double> u, t;
+        play_strats(u, t);
+        G.forward(u.data(), t.data());
+        G.backward(u.data(), t.data(), 1);
+        std::vector<double> den(n_moves, 0.0);
+        for (long long a = 0; a < n_moves; a++) { br_us[a] = 0; br_them[a] = 0; }
+        for (long long b = 0; b < n_boards; b++) {
+            const GNode& g = G.nodes[roots[b]];
+            for (long long a = 0; a < n_moves; a++) {
+                const GNode& c = G.nodes[g.first + a];
+                if (per_board) per_board[a * n_boards + b] = c.set == -2 ? std::nan("") : c.v;
+                br_them[a] += g.chance * c.v; den[a] += g.chance;
+            }
+        }
+        G.brv.assign(G.nodes.size(), std::nan("")); G.brs.assign(G.sets.size(), -1);
+        for (long long b = 0; b < n_boards; b++) {
+            const GNode& g = G.nodes[roots[b]];
+            for (long long a = 0; a < n_moves; a++) br_us[a] += g.chance * G.br_us_value(g.first + (int)a, t.data());
+        }
+        for (long long a = 0; a < n_moves; a++) if (den[a] > 0) { br_us[a] /= den[a]; br_them[a] /= den[a]; }
+    };
+    const long long mn = n_moves * n_boards;
+    if (out_extra) {
+        diag(out_extra, out_extra + mn, out_extra + mn + n_moves);
+        const auto t1 = Clock::now();
+        while (std::chrono::duration<double>(Clock::now() - t1).count() < params[18]) G.iterate();
+    }
     std::vector<double> ua, ta;
-    if (last_iterate) { G.our_strategies(); G.their_strategies(); ua = G.uSig; ta = G.tSig; }
-    else G.averages(ua, ta);
+    play_strats(ua, ta);
     std::vector<double> num(n_moves, 0.0), den(n_moves, 0.0), lf(n_moves, 0.0);
     G.forward(ua.data(), ta.data());
     G.backward(ua.data(), ta.data(), 0);
@@ -1422,6 +1463,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     stats[3] = G.iters; stats[4] = G.leaf_evals; stats[5] = sims; stats[6] = max_ply;
     stats[7] = G.leaf_search_nodes; stats[8] = G.illegal_root; stats[9] = deep_set; stats[10] = G.skipped;
     stats[11] = G.sf_calls; stats[12] = G.sf_fallback; stats[13] = g_sf.ok ? 1 : 0;
+    if (out_extra) diag(nullptr, out_extra + mn + 2 * n_moves, out_extra + mn + 3 * n_moves);
     return 0;
 }
 

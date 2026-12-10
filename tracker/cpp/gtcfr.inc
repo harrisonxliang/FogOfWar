@@ -106,6 +106,15 @@ struct GTCFR {
 
     // leaf evaluator: 0 = kernel search of depth leaf_depth, 1 = Stockfish depth sf_depth MultiPV
     // on the parent (one call per expansion), win prob = sigmoid(cp / sf_scale)
+    // growth rule: 0 = round robin at the root, current strategy + eps uniform below;
+    // 1 = Obscuro (one-sided GT-CFR): the exploring player samples 1/2 uniform over its current
+    // support + 1/2 the PUCT argmax of u + C*var*sqrt(N)/(1+N_a) (per-infoset statistics, values
+    // in [-1,1], two prior samples -1/+1); the other player samples its current strategy; nodes CFR
+    // has not traversed yet ("New") are not descended into; new decisions start pure on the child
+    // with the best leaf value.
+    int explore_mode = 0;
+    size_t new_from = 0;                       // nodes >= new_from: not yet traversed by CFR
+    std::vector<double> sN, uAN, uAC, uAmu, uAM2, tN, tAN, tAC, tAmu, tAM2;
     int leaf_mode = 0, sf_depth = 1;
     // two-thread mode: CFR and growth share the tree under `mu`; growth releases it only
     // while it waits for Stockfish, so CFR runs during every engine call (no data races)
@@ -368,6 +377,7 @@ struct GTCFR {
 
     void iterate() {
         iters++;
+        new_from = nodes.size();
         const double wt = (double)iters;
         // ours
         our_strategies(); their_strategies();
@@ -432,6 +442,115 @@ struct GTCFR {
         return n - 1;
     }
 
+    static void welford(double& c, double& mu, double& m2, double x) {
+        c += 1; const double d = x - mu; mu += d / c; m2 += d * (x - mu);
+    }
+    void grow_stats_us(int s) {
+        const GSet& S = sets[s];
+        const size_t A = S.acts.size();
+        if (uAN.size() < uQ.size()) {
+            uAN.resize(uQ.size(), 0.0); uAC.resize(uQ.size(), 2.0); uAmu.resize(uQ.size(), 0.0); uAM2.resize(uQ.size(), 2.0);
+        }
+        if (sN.size() < sets.size()) sN.resize(sets.size(), 0.0);
+        (void)A;
+    }
+    // Obscuro exploring-player choice at our set s (its statistics are updated)
+    int pick_us(int s) {
+        grow_stats_us(s);
+        const GSet& S = sets[s];
+        const int A = (int)S.acts.size(), off = S.off;
+        std::vector<double> u(A, 0.0);
+        double den = 0; int cnt = 0;
+        for (int h : S.hists) {
+            const GNode& g = nodes[h];
+            if (!g.expanded || (size_t)h >= new_from) continue;
+            den += g.rc; cnt++;
+            for (int a = 0; a < A; a++) u[a] += g.rc * nodes[g.first + a].v;
+        }
+        if (den <= 0) {                          // no reach yet: plain mean over expanded histories
+            std::fill(u.begin(), u.end(), 0.0); cnt = 0;
+            for (int h : S.hists) {
+                const GNode& g = nodes[h];
+                if (!g.expanded || (size_t)h >= new_from) continue;
+                cnt++;
+                for (int a = 0; a < A; a++) u[a] += nodes[g.first + a].v;
+            }
+            den = cnt;
+        }
+        if (den <= 0) return sample(&uSig[off], A, 0.0);
+        for (int a = 0; a < A; a++) {
+            const double x = 2.0 * u[a] / den - 1.0;
+            welford(uAC[off + a], uAmu[off + a], uAM2[off + a], x);
+            u[a] = x;
+        }
+        int pick;
+        std::uniform_real_distribution<double> U(0.0, 1.0);
+        if (U(rng) < 0.5) {
+            std::vector<int> sup;
+            for (int a = 0; a < A; a++) if (uSig[off + a] > 1e-12) sup.push_back(a);
+            pick = sup.empty() ? std::uniform_int_distribution<int>(0, A - 1)(rng)
+                               : sup[std::uniform_int_distribution<int>(0, (int)sup.size() - 1)(rng)];
+        } else {
+            const double sq = std::sqrt(sN[s]);
+            double best = -1e300; pick = 0;
+            for (int a = 0; a < A; a++) {
+                const double q = u[a] + (uAM2[off + a] / uAC[off + a]) * sq / (1.0 + uAN[off + a]);
+                if (q > best) { best = q; pick = a; }
+            }
+        }
+        sN[s] += 1; uAN[off + pick] += 1;
+        return pick;
+    }
+    // Obscuro exploring-player choice at their node k (they minimise our value)
+    int pick_them(int k) {
+        const GNode& g = nodes[k];
+        const int n = g.n, off = g.set;
+        if (tAN.size() < tQ.size()) {
+            tAN.resize(tQ.size(), 0.0); tAC.resize(tQ.size(), 2.0); tAmu.resize(tQ.size(), 0.0); tAM2.resize(tQ.size(), 2.0);
+            tN.resize(tQ.size(), 0.0);
+        }
+        std::vector<double> u(n);
+        for (int j = 0; j < n; j++) {
+            const double x = 1.0 - 2.0 * nodes[g.first + j].v;     // their utility in [-1, 1]
+            welford(tAC[off + j], tAmu[off + j], tAM2[off + j], x);
+            u[j] = x;
+        }
+        int pick;
+        std::uniform_real_distribution<double> U(0.0, 1.0);
+        if (U(rng) < 0.5) {
+            std::vector<int> sup;
+            for (int j = 0; j < n; j++) if (tSig[off + j] > 1e-12) sup.push_back(j);
+            pick = sup.empty() ? std::uniform_int_distribution<int>(0, n - 1)(rng)
+                               : sup[std::uniform_int_distribution<int>(0, (int)sup.size() - 1)(rng)];
+        } else {
+            const double sq = std::sqrt(tN[off]);
+            double best = -1e300; pick = 0;
+            for (int j = 0; j < n; j++) {
+                const double q = u[j] + (tAM2[off + j] / tAC[off + j]) * sq / (1.0 + tAN[off + j]);
+                if (q > best) { best = q; pick = j; }
+            }
+        }
+        tN[off] += 1; tAN[off + pick] += 1;
+        return pick;
+    }
+    // new decision: pure strategy on the child with the best leaf value (Obscuro §C.5)
+    void pure_init_us(int s, int h) {
+        const GSet& S = sets[s];
+        const int A = (int)S.acts.size();
+        for (int a = 0; a < A; a++) if (uQ[S.off + a] != 0) return;      // already has regrets
+        int best = 0;
+        for (int a = 1; a < A; a++) if (nodes[nodes[h].first + a].leaf > nodes[nodes[h].first + best].leaf) best = a;
+        uQ[S.off + best] = 1e-9;
+        for (int a = 0; a < A; a++) uSig[S.off + a] = a == best ? 1.0 : 0.0;
+    }
+    void pure_init_them(int k) {
+        const GNode& g = nodes[k];
+        int best = 0;
+        for (int j = 1; j < g.n; j++) if (nodes[g.first + j].leaf < nodes[g.first + best].leaf) best = j;
+        tQ[g.set + best] = 1e-9;
+        for (int j = 0; j < g.n; j++) tSig[g.set + j] = j == best ? 1.0 : 0.0;
+    }
+
     // one simulation from a root board; returns whether anything was expanded
     bool simulate(const std::vector<int>& roots, const std::vector<double>& cum, int explorer) {
         std::uniform_real_distribution<double> U(0.0, cum.back());
@@ -440,15 +559,19 @@ struct GTCFR {
         for (int guard = 0; guard < 200; guard++) {
             GNode& g = nodes[h];
             if (g.type != G_US || g.set < 0) return false;
+            if (explore_mode == 1 && (size_t)h >= new_from) return false;     // "New": CFR has not seen it
             GSet& S = sets[g.set];
             if (hist_level && !g.expanded) {
                 std::vector<Move> legal;
                 gen_moves(g.w, ~0ULL, ~0ULL, legal);
                 if ((double)legal.size() * per_leaf() > left()) return false;
                 const World w = g.w;
-                init_set(g.set, w);
-                if (!sets[nodes[h].set].expanded) return false;
+                const int s0 = g.set;
+                const bool fresh = !sets[s0].expanded;
+                init_set(s0, w);
+                if (!sets[s0].expanded) return false;
                 expand_hist(h);
+                if (explore_mode == 1 && fresh) pure_init_us(s0, h);
                 return true;
             }
             if (!S.expanded) {
@@ -465,20 +588,56 @@ struct GTCFR {
             if (!g.expanded) { expand_hist(h); return true; }
             // root: every candidate gets the same share of growth (round robin), so the
             // candidates are compared at similar depth; below the root, the strategies
-            int a = S.parent < 0 ? (int)(root_rr++ % (long long)S.acts.size())
-                                 : sample(&uSig[S.off], (int)S.acts.size(), explorer == G_US ? eps : 0.0);
+            int a;
+            if (explore_mode == 1) a = explorer == G_US ? pick_us(nodes[h].set) : sample(&uSig[sets[nodes[h].set].off], (int)sets[nodes[h].set].acts.size(), 0.0);
+            else a = S.parent < 0 ? (int)(root_rr++ % (long long)S.acts.size())
+                                  : sample(&uSig[S.off], (int)S.acts.size(), explorer == G_US ? eps : 0.0);
             int k = nodes[h].first + a;
             if (nodes[k].type != G_THEM) return false;
+            if (explore_mode == 1 && (size_t)k >= new_from) return false;
             if (!nodes[k].expanded) {
                 // their replies (~30 leaves) plus histories joining expanded sets
                 if (40.0 * per_leaf() > left()) return false;
                 expand_them(k);
+                if (explore_mode == 1 && nodes[k].expanded) pure_init_them(k);
                 return nodes[k].expanded;
             }
-            int r = sample(&tSig[nodes[k].set], nodes[k].n, explorer == G_THEM ? eps : 0.0);
+            int r = explore_mode == 1 ? (explorer == G_THEM ? pick_them(k) : sample(&tSig[nodes[k].set], nodes[k].n, 0.0))
+                                      : sample(&tSig[nodes[k].set], nodes[k].n, explorer == G_THEM ? eps : 0.0);
             h = nodes[k].first + r;
         }
         return false;
+    }
+
+    // Value (our view) of node i when WE best-respond to their strategy `ta` (our sets choose the
+    // action maximising the their-reach-weighted value over the set's expanded histories) —
+    // needs forward() with `ta` first (node rc). For the Nash gap on the grown tree.
+    std::vector<double> brv;
+    std::vector<int> brs;
+    double br_us_value(int i, const double* ta) {
+        if (!std::isnan(brv[i])) return brv[i];
+        const GNode& g = nodes[i];
+        double v;
+        if (!g.expanded || g.type == G_TERM) v = g.leaf;
+        else if (g.type == G_THEM) {
+            v = 0;
+            for (int j = 0; j < g.n; j++) v += ta[g.set + j] * br_us_value(g.first + j, ta);
+        } else {
+            const int s = g.set;
+            if (brs[s] < 0) {
+                const GSet& S = sets[s];
+                int best = 0; double bv = -1e300;
+                for (size_t a = 0; a < S.acts.size(); a++) {
+                    double x = 0;
+                    for (int h : S.hists) if (nodes[h].expanded) x += nodes[h].rc * br_us_value(nodes[h].first + (int)a, ta);
+                    if (x > bv) { bv = x; best = (int)a; }
+                }
+                brs[s] = best;
+            }
+            v = br_us_value(g.first + brs[s], ta);
+        }
+        brv[i] = v;
+        return v;
     }
 
     int depth_of(int i) const {

@@ -55,6 +55,8 @@ def bot_argv(name: str):
                 argv += ['--gt-leaf', 'sf']
             elif p == 'T':                                   # Obscuro schedule: 2 threads, final CFR, last iterate
                 argv += ['--gt-sched', 'obscuro']
+            elif p == 'X':                                   # Obscuro exploring rule, all root moves
+                argv += ['--gt-explore-rule', 'obscuro']
             elif p.startswith('B') and p[1:].isdigit():     # boards in the gtcfr tree
                 argv += ['--gt-boards', p[1:]]
             elif p.startswith('k') and p[1:].isdigit():     # belief-guided tracker cap: share kept by score (%)
