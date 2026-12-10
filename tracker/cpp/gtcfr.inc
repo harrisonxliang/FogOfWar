@@ -107,6 +107,10 @@ struct GTCFR {
     // leaf evaluator: 0 = kernel search of depth leaf_depth, 1 = Stockfish depth sf_depth MultiPV
     // on the parent (one call per expansion), win prob = sigmoid(cp / sf_scale)
     int leaf_mode = 0, sf_depth = 1;
+    // two-thread mode: CFR and growth share the tree under `mu`; growth releases it only
+    // while it waits for Stockfish, so CFR runs during every engine call (no data races)
+    std::mutex* mu = nullptr;
+    std::atomic<bool>* grow_waiting = nullptr;
     double sf_scale = 300.0;
     long long sf_calls = 0, sf_fallback = 0;
 
@@ -120,7 +124,9 @@ struct GTCFR {
             std::vector<Move> only;
             if (subset) for (const auto& km : todo) only.push_back(km.second);
             std::vector<std::pair<Move, double>> sc;
+            if (mu) mu->unlock();
             const bool good = g_sf.score(w, sf_depth, subset ? &only : nullptr, sc);
+            if (mu) { grow_waiting->store(true); mu->lock(); grow_waiting->store(false); }
             leaf_time += std::chrono::duration<double>(Clock::now() - t0).count();
             sf_calls++;
             if (good) {
@@ -328,7 +334,8 @@ struct GTCFR {
         for (size_t i = 0; i < nodes.size(); i++) {
             GNode& g = nodes[i];
             if (g.parent < 0) { g.rc = g.chance; g.ru = 1.0; }
-            if (g.type == G_US && g.set >= 0) sets[g.set].ru = g.ru;
+            // (in two-thread mode a node can exist before its parent is marked expanded: skip it)
+            if (g.type == G_US && g.set >= 0 && (g.parent < 0 || nodes[g.parent].expanded)) sets[g.set].ru = g.ru;
             if (!g.expanded) continue;
             for (int j = 0; j < g.n; j++) {
                 GNode& c = nodes[g.first + j];

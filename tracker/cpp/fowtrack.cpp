@@ -13,6 +13,9 @@
 // C ABI for ctypes (no pybind11/pyo3: the arena builds offline with g++ 12).
 // C++17 only.
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <cmath>
 #include <chrono>
 #include <cstdint>
@@ -1289,6 +1292,11 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     G.leaf_nodes_cap = (long long)params[9];
     G.hist_level = params[10] != 0;
     G.leaf_mode = (int)params[11]; G.sf_depth = (int)params[12]; G.sf_scale = params[13];
+    // schedule (Obscuro: a CFR thread runs throughout; growth stops first, then CFR alone)
+    const double cfr_share = std::min(0.95, std::max(0.05, params[14]));   // CFR's share of time while growing
+    const double final_frac = std::min(0.9, std::max(0.0, params[15]));    // last part of the budget: CFR only
+    const bool last_iterate = params[16] != 0;                             // play the last iterate, not the average
+    const bool threaded = params[17] != 0;                                 // CFR and growth in two threads
     G.root_fixed.assign(root_fixed, root_fixed + n_moves);
     G.deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget));
     G.nodes.reserve(1 << 16);
@@ -1328,10 +1336,38 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     long long sims = 0;
     const int min_iters = (int)params[8];
     int explorer = G_US;
-    while (true) {
+    if (threaded) {
+        std::mutex mu;
+        std::atomic<bool> waiting(false), grow_done(false);
+        G.mu = &mu; G.grow_waiting = &waiting;
+        const double grow_until = budget * (1.0 - final_frac);
+        std::thread grower([&]() {
+            int ex = G_US;
+            while (secs() < grow_until && (long long)G.nodes.size() < node_cap) {
+                waiting.store(true);
+                std::lock_guard<std::mutex> lk(mu);
+                waiting.store(false);
+                G.simulate(roots, cum, ex);
+                ex = ex == G_US ? G_THEM : G_US;
+                sims++;
+            }
+            grow_done.store(true);
+        });
+        while (secs() < budget || G.iters < min_iters) {
+            while (waiting.load() && !grow_done.load()) std::this_thread::yield();   // let growth in first
+            std::lock_guard<std::mutex> lk(mu);
+            const double now = secs();
+            G.iterate();
+            t_cfr += secs() - now;
+        }
+        grower.join();
+        G.mu = nullptr; G.grow_waiting = nullptr;
+    }
+    while (!threaded) {
         const double now = secs();
         if (now >= budget && G.iters >= min_iters) break;
-        const bool grow = now < budget && (long long)G.nodes.size() < node_cap && t_sim <= 4.0 * t_cfr;   // growth 80%, CFR 20% of the time
+        const bool grow = now < budget * (1.0 - final_frac) && (long long)G.nodes.size() < node_cap &&
+                          t_sim * cfr_share <= (1.0 - cfr_share) * t_cfr;
         if (grow) {
             G.simulate(roots, cum, explorer);
             explorer = explorer == G_US ? G_THEM : G_US;
@@ -1343,7 +1379,8 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         }
     }
     std::vector<double> ua, ta;
-    G.averages(ua, ta);
+    if (last_iterate) { G.our_strategies(); G.their_strategies(); ua = G.uSig; ta = G.tSig; }
+    else G.averages(ua, ta);
     std::vector<double> num(n_moves, 0.0), den(n_moves, 0.0), lf(n_moves, 0.0);
     G.forward(ua.data(), ta.data());
     G.backward(ua.data(), ta.data(), 0);

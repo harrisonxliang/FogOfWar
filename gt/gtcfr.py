@@ -28,7 +28,8 @@ def _get():
 
 def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2_000_000, leaf_depth=1,
           flags=15, explore=0.25, full_plies=0, perfect=False, seed=0, min_iters=50, leaf_nodes=0, hist_level=True,
-          leaf='kernel', sf_depth=1, sf_scale=300.0):
+          leaf='kernel', sf_depth=1, sf_scale=300.0, cfr_share=0.2, final_frac=0.0, last_iterate=False,
+          threads=False):
     """boards: FowBoards with us (side) to move; weights: chance weight per board; moves: root
     moves. root_fixed: {uci: value} for moves whose value is fixed (e.g. repetition draws).
     Returns dict: sigma, q (average strategies), qbr (their best response), leaf (initial
@@ -47,9 +48,9 @@ def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2
             fields[11 * i + j] = f[j]
     w = (ctypes.c_double * n)(*[float(x) for x in weights])
     fixed = (ctypes.c_double * m)(*[float((root_fixed or {}).get(mv.uci(), np.nan)) for mv in moves])
-    params = (ctypes.c_double * 14)(seconds, node_cap, leaf_depth, flags, explore, full_plies, int(perfect), seed,
+    params = (ctypes.c_double * 18)(seconds, node_cap, leaf_depth, flags, explore, full_plies, int(perfect), seed,
                                     min_iters, leaf_nodes, int(hist_level), 1 if leaf == 'sf' else 0, sf_depth,
-                                    sf_scale)
+                                    sf_scale, cfr_share, final_frac, int(last_iterate), int(threads))
     sig, q, qbr, lf = [(ctypes.c_double * m)() for _ in range(4)]
     stats = (ctypes.c_longlong * len(STATS))()
     per = (ctypes.c_double * (m * n))()

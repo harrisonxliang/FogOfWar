@@ -51,7 +51,13 @@ def analyse(args):
     side = g['white_name'] == cand
     opp = g['black_name'] if side else g['white_name']
     log = Path(path).parent / 'logs' / f"{Path(path).stem}-{'white' if side else 'black'}.log"
-    views = [json.loads(l.split('[lean-json] ', 1)[1]) for l in open(log) if '[lean-json] ' in l] if log.exists() else []
+    views = []
+    for l in (open(log) if log.exists() else []):
+        if '[lean-json] ' in l:
+            try:
+                views.append(json.loads(l.split('[lean-json] ', 1)[1]))
+            except json.JSONDecodeError:        # a log line cut by interleaved writes
+                pass
     fr = g['frames']
     tb = FowBoard(); boards = [tb.copy(stack=False)]
     for p in range(1, len(fr)):
