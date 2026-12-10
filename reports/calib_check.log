@@ -1,0 +1,28 @@
+25 games, 18081 (piece, hidden square) forecasts
+== all
+   forecast 0.00-0.01: mean forecast   0.6%   came true   0.4%   (n=3422, true cases 12)
+   forecast 0.01-0.05: mean forecast   2.5%   came true   2.0%   (n=6547, true cases 131)
+   forecast 0.05-0.15: mean forecast   8.4%   came true   8.8%   (n=3266, true cases 286)
+   forecast 0.15-0.35: mean forecast  23.1%   came true  24.0%   (n=1277, true cases 306)
+   forecast 0.35-0.65: mean forecast  49.1%   came true  50.1%   (n=1058, true cases 530)
+   forecast 0.65-0.90: mean forecast  79.2%   came true  79.4%   (n=1004, true cases 797)
+   forecast 0.90-1.00: mean forecast  97.8%   came true  98.2%   (n=1507, true cases 1480)
+   weight on the TRUE square of each hidden piece: median 84.2%, share under 5%: 4%  (n=3542)
+== piece SEEN there in last 5 obs
+   forecast 0.00-0.01: mean forecast   0.5%   came true   0.0%   (n=3, true cases 0)
+   forecast 0.01-0.05: mean forecast   2.9%   came true   0.0%   (n=10, true cases 0)
+   forecast 0.05-0.15: mean forecast   9.9%   came true   0.0%   (n=10, true cases 0)
+   forecast 0.15-0.35: mean forecast  24.0%   came true   0.0%   (n=4, true cases 0)
+   forecast 0.35-0.65: mean forecast  54.8%   came true  33.3%   (n=18, true cases 6)
+   forecast 0.65-0.90: mean forecast  81.6%   came true  87.3%   (n=63, true cases 55)
+   forecast 0.90-1.00: mean forecast  99.0%   came true  98.6%   (n=221, true cases 218)
+   weight on the TRUE square of each hidden piece: median 100.0%, share under 5%: 0%  (n=279)
+== not seen there recently
+   forecast 0.00-0.01: mean forecast   0.6%   came true   0.4%   (n=3419, true cases 12)
+   forecast 0.01-0.05: mean forecast   2.5%   came true   2.0%   (n=6537, true cases 131)
+   forecast 0.05-0.15: mean forecast   8.4%   came true   8.8%   (n=3256, true cases 286)
+   forecast 0.15-0.35: mean forecast  23.1%   came true  24.0%   (n=1273, true cases 306)
+   forecast 0.35-0.65: mean forecast  49.0%   came true  50.4%   (n=1040, true cases 524)
+   forecast 0.65-0.90: mean forecast  79.1%   came true  78.9%   (n=941, true cases 742)
+   forecast 0.90-1.00: mean forecast  97.5%   came true  98.1%   (n=1286, true cases 1262)
+   weight on the TRUE square of each hidden piece: median 81.2%, share under 5%: 4%  (n=3263)

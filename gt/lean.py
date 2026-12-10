@@ -351,11 +351,12 @@ def sf_mean_rank(roots, weights, me, legal, seed, n=16, depth=4):
 
 
 LAST_GTCFR = None
+TIMES = {}                 # per-stage seconds of the current move (logged in [lean-json] as 't')
 
 
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
                  rng=None, q=1.0, leaf='kernel', sched=None, gadget=False, alt=None, v_prev=0.0, reuse=None,
-                 blend=0.0):
+                 blend=0.0, deadline=None, sf_shortlist=True, value_cap=0):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
     predictive CFR+. Each root move is worth its subgame's value against their best
@@ -367,11 +368,12 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
     table[uci] = (cvar, mean, root strategy, initial leaf)."""
     from gt.gtcfr import gtcfr
     cand, boards, w = list(legal), roots, list(weights)
+    t_s = time.monotonic()
     if top and len(cand) > top:
         _, first = choose(roots, weights, me, legal, q, repeat_draws)
         safety = sorted(first, key=lambda u: (first[u][0], first[u][1], u), reverse=True)
         keep = safety[:top]
-        if SHORTLIST_SF[0] is not None:        # union: half by mean Stockfish value, half by capture safety
+        if SHORTLIST_SF[0] is not None and sf_shortlist:   # union: half by mean Stockfish value, half by capture safety
             try:
                 sfm = sf_mean_rank(roots, weights, me, legal, seed)
                 keep = list(dict.fromkeys(sfm[:top // 2] + safety[:top - top // 2]))
@@ -384,12 +386,20 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
                 print(f'[lean] Stockfish shortlist failed ({error})', file=sys.stderr, flush=True)
         keep = set(keep)
         cand = [m for m in cand if m.uci() in keep]
+    TIMES['shortlist'] = round(time.monotonic() - t_s, 2); t_s = time.monotonic()
     if gadget:                                # Stage C: the given boards and prior, as they are
         n_boards = 0
         sched = dict(sched or {}, gadget=int(gadget), alt=alt, v_prev=v_prev, reuse=reuse)
     if n_boards and n_boards < len(roots):
         rng = rng or np.random.default_rng(seed)
-        if diverse == 'value':
+        if diverse == 'value' and value_cap and len(roots) > value_cap:   # bounded cost: value-pick among value_cap draws
+            wa = np.asarray(weights, float); cnt = {}
+            for i in rng.choice(len(roots), size=value_cap, p=wa / wa.sum()):
+                cnt[int(i)] = cnt.get(int(i), 0) + 1
+            uniq = sorted(cnt)
+            sub, w = value_subset([roots[i] for i in uniq], [float(cnt[i]) for i in uniq], me, list(legal), n_boards, q)
+            idx = [uniq[j] for j in sub]; boards = [roots[i] for i in idx]
+        elif diverse == 'value':
             idx, w = value_subset(roots, weights, me, list(legal), n_boards, q); boards = [roots[i] for i in idx]
         elif diverse:
             idx, w = diverse_subset(roots, weights, me, n_boards); boards = [roots[i] for i in idx]
@@ -400,9 +410,13 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
                 cnt[int(i)] = cnt.get(int(i), 0) + 1
             idx = sorted(cnt); boards = [roots[i] for i in idx]; w = [float(cnt[i]) for i in idx]
     fixed = {m.uci(): 0.5 for m in repeat_draws}
+    TIMES['boards'] = round(time.monotonic() - t_s, 2); t_s = time.monotonic()
+    if deadline is not None:                  # the tree gets what is left of the move's budget
+        seconds = max(0.3, deadline - time.monotonic())
     r = gtcfr(boards, w, me, cand, root_fixed=fixed, seconds=seconds, leaf_depth=leaf_depth,
               explore=explore, seed=seed, leaf=leaf, **(sched or {}))
     global LAST_GTCFR
+    TIMES['tree'] = round(time.monotonic() - t_s, 2)
     LAST_GTCFR = (r, cand, list(w))           # diagnostics (gt/solver_check.py)
     V = r['board']; wv = np.asarray(w, float)
     table = {}
@@ -615,6 +629,10 @@ def main():
     ap.add_argument('--gt-reuse', action='store_true', help='gtcfr: start from the old subtree of each carried board (with --gt-gadget)')
     ap.add_argument('--gt-gadget', action='store_true',
                     help='gtcfr Stage C: root = carried boards (+ top-up), Resolve/Maxmargin gadget, play the top move')
+    ap.add_argument('--gt-clock', action='store_true',
+                    help='gtcfr: whole-move budget min(gt_secs + 2, (remaining + 30 inc) / 40, remaining / 8); '
+                         'Stockfish shortlist only when the budget is >= 3 s; value boards picked among 128 draws; '
+                         'tree search down to 8 s on the clock')
     ap.add_argument('--gt-blend', type=float, default=0.0,
                     help='gtcfr move choice: rank by blend * mean + (1 - blend) * CVaR over boards (0 = CVaR first)')
     ap.add_argument('--gt-shortlist', default='safety', choices=('safety', 'union'),
@@ -637,6 +655,10 @@ def main():
         return
     header = sys.stdin.readline().split()
     side = header[0].lower() == 'w'
+    try:
+        inc = float(header[2])
+    except (IndexError, ValueError):
+        inc = 2.0
     from tracker.cpp_tracker import CppTracker
     from bot.beliefs import make_weighter
     from bot.breadth import mixture_boards
@@ -669,9 +691,11 @@ def main():
     carried = None       # Stage B: {board key: [fields, mass]} from the last tree
     prev_vis_check = False
     last_obs = ''
+    t_obs = 0.0
     for raw in sys.stdin:
         line = raw.strip()
         if len(line) == 64 and set(line) <= OBS_CHARS:
+            t_o = time.monotonic()
             last_obs = line
             if weighter is not None:
                 try:
@@ -685,6 +709,7 @@ def main():
             tracker.update(line)
             if relax is not None:
                 relax.update(line)
+            t_obs += time.monotonic() - t_o
             continue
         try:
             remaining = float(line)
@@ -695,9 +720,14 @@ def main():
         if not legal:
             return
         n_roots = args.roots if remaining > 30 else max(16, args.roots // 4)
+        budget = None
+        if args.gt_clock:                     # whole-move budget from clock and increment
+            budget = min(args.gt_secs + 2.0, (remaining + 30.0 * inc) / 40.0, remaining / 8.0)
         mult = args.check_mult_after if prev_vis_check else args.check_mult
+        TIMES.clear(); TIMES['obs'] = round(t_obs, 2); t_obs = 0.0
         roots, ws, info = make_roots(tracker, weighter, relax, side, last_obs, n_roots, args.uniform,
                                      args.relax, rng, args.score_cap, check_mult=mult)
+        TIMES['roots'] = round(time.monotonic() - t0, 2)
         galt, gvprev = None, 0.0
         if args.gt_gadget and args.solver == 'gtcfr':
             try:
@@ -716,8 +746,12 @@ def main():
         prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         deep = {}
-        if args.solver == 'gtcfr' and remaining > 20:
+        if args.solver == 'gtcfr' and (remaining > 20 or (budget is not None and remaining > 8)):
             secs = min(args.gt_secs, max(0.3, remaining / 25.0))
+            ckw = {}
+            if budget is not None:
+                ckw = dict(deadline=t0 + budget - 0.15, sf_shortlist=budget >= 3.0, value_cap=128)
+                secs = budget
             sched = dict(threads=True, final_frac=0.25, last_iterate=True) if args.gt_sched == 'obscuro' else {}
             if args.gt_explore_rule == 'obscuro':
                 sched['explore_mode'] = 1
@@ -734,7 +768,8 @@ def main():
                                            diverse='value' if args.gt_value_boards else args.gt_diverse, rng=rng, q=args.risk,
                                            leaf=args.gt_leaf, sched=sched or None,
                                            gadget=args.gt_gadget and galt is not None, alt=galt, v_prev=gvprev,
-                                           reuse=GADGET_REUSE[0] if args.gt_reuse else None, blend=args.gt_blend)
+                                           reuse=GADGET_REUSE[0] if args.gt_reuse else None, blend=args.gt_blend,
+                                           **ckw)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':
@@ -767,7 +802,7 @@ def main():
             weighter.record_move(move.uci())
         print('move ' + move.uci(), flush=True)
         print('[lean-json] ' + json.dumps({'move': move.uci(), 'roots': len(roots), 'S': tracker.size(),
-                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'check_boards': info['check_boards'], 'mult': mult, **deep, 'table': table}),
+                                           'secs': round(time.monotonic() - t0, 2), 'relaxed': info['relaxed'], 'check_boards': info['check_boards'], 'mult': mult, 't': dict(TIMES), **deep, 'table': table}),
               file=sys.stderr, flush=True)
 
 
