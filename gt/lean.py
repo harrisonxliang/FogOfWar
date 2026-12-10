@@ -354,7 +354,8 @@ LAST_GTCFR = None
 
 
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
-                 rng=None, q=1.0, leaf='kernel', sched=None, gadget=False, alt=None, v_prev=0.0, reuse=None):
+                 rng=None, q=1.0, leaf='kernel', sched=None, gadget=False, alt=None, v_prev=0.0, reuse=None,
+                 blend=0.0):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
     predictive CFR+. Each root move is worth its subgame's value against their best
@@ -415,8 +416,8 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
                     round(r['leaf'][u], 4))
     if gadget:                                # Obscuro: play the top move of the gadget-solved strategy
         best = max(table, key=lambda u: (table[u][2], table[u][0], table[u][1], u))
-    else:
-        best = max(table, key=lambda u: (table[u][0], table[u][1], u))
+    else:                                     # blend * mean + (1 - blend) * CVaR (blend 0 = CVaR, then mean)
+        best = max(table, key=lambda u: (blend * table[u][1] + (1 - blend) * table[u][0], table[u][0], table[u][1], u))
     return chess.Move.from_uci(best), table, r['stats']
 
 
@@ -614,6 +615,8 @@ def main():
     ap.add_argument('--gt-reuse', action='store_true', help='gtcfr: start from the old subtree of each carried board (with --gt-gadget)')
     ap.add_argument('--gt-gadget', action='store_true',
                     help='gtcfr Stage C: root = carried boards (+ top-up), Resolve/Maxmargin gadget, play the top move')
+    ap.add_argument('--gt-blend', type=float, default=0.0,
+                    help='gtcfr move choice: rank by blend * mean + (1 - blend) * CVaR over boards (0 = CVaR first)')
     ap.add_argument('--gt-shortlist', default='safety', choices=('safety', 'union'),
                     help="gtcfr moves: 'safety' = top --gt-top by capture-only CVaR; 'union' = half by mean Stockfish "
                          "value over 16 boards (depth 4) + half by capture safety")
@@ -731,7 +734,7 @@ def main():
                                            diverse='value' if args.gt_value_boards else args.gt_diverse, rng=rng, q=args.risk,
                                            leaf=args.gt_leaf, sched=sched or None,
                                            gadget=args.gt_gadget and galt is not None, alt=galt, v_prev=gvprev,
-                                           reuse=GADGET_REUSE[0] if args.gt_reuse else None)
+                                           reuse=GADGET_REUSE[0] if args.gt_reuse else None, blend=args.gt_blend)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':
