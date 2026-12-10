@@ -104,6 +104,44 @@ struct GTCFR {
     double per_leaf() const { return leaf_evals > 0 ? leaf_time / leaf_evals : 2e-4; }
     double left() const { return std::chrono::duration<double>(deadline - Clock::now()).count(); }
 
+    // leaf evaluator: 0 = kernel search of depth leaf_depth, 1 = Stockfish depth sf_depth MultiPV
+    // on the parent (one call per expansion), win prob = sigmoid(cp / sf_scale)
+    int leaf_mode = 0, sf_depth = 1;
+    double sf_scale = 300.0;
+    long long sf_calls = 0, sf_fallback = 0;
+
+    // Leaf values for the children `todo` (node index, move from w) of a node at board w.
+    // Stockfish scores them all in one call; a child it does not list (castling through check,
+    // legal in FoW only) gets the kernel value, as does everything if Stockfish is off or fails.
+    void value_children(const World& w, const std::vector<std::pair<int, Move>>& todo, bool subset) {
+        if (todo.empty()) return;
+        if (leaf_mode == 1 && g_sf.ok) {
+            const auto t0 = Clock::now();
+            std::vector<Move> only;
+            if (subset) for (const auto& km : todo) only.push_back(km.second);
+            std::vector<std::pair<Move, double>> sc;
+            const bool good = g_sf.score(w, sf_depth, subset ? &only : nullptr, sc);
+            leaf_time += std::chrono::duration<double>(Clock::now() - t0).count();
+            sf_calls++;
+            if (good) {
+                const bool mover_us = (int)w.turn == us;
+                for (const auto& km : todo) {
+                    bool found = false;
+                    for (const auto& x : sc)
+                        if (same_move(x.first, km.second)) {
+                            const double p = 1.0 / (1.0 + std::exp(-x.second / sf_scale));
+                            nodes[km.first].leaf = mover_us ? p : 1.0 - p;
+                            leaf_evals++; found = true;
+                            break;
+                        }
+                    if (!found) { sf_fallback++; nodes[km.first].leaf = leaf_value(nodes[km.first].w); }
+                }
+                return;
+            }
+        }
+        for (const auto& km : todo) nodes[km.first].leaf = leaf_value(nodes[km.first].w);
+    }
+
     double leaf_value(const World& w) {
         leaf_evals++;
         double t;
@@ -157,6 +195,7 @@ struct GTCFR {
         gen_moves(w, ~0ULL, ~0ULL, legal);
         const int first = (int)nodes.size();
         const bool root = S.parent < 0;
+        std::vector<std::pair<int, Move>> todo;
         for (size_t a = 0; a < S.acts.size(); a++) {
             const Move& m = S.acts[a];
             bool ok = false;
@@ -168,8 +207,9 @@ struct GTCFR {
             if (!ok) { nodes[k].type = G_TERM; nodes[k].leaf = 0.0; nodes[k].set = -2; if (root) illegal_root++; }  // illegal: forfeit
             else if (root && !std::isnan(root_fixed[a])) { nodes[k].type = G_TERM; nodes[k].leaf = root_fixed[a]; }
             else if (decided(c, &val)) { nodes[k].type = G_TERM; nodes[k].leaf = val; }
-            else nodes[k].leaf = leaf_value(c);
+            else todo.push_back({k, m});
         }
+        value_children(w, todo, root);
         nodes[h].first = first; nodes[h].n = (int)S.acts.size(); nodes[h].expanded = 1;
     }
 
@@ -228,6 +268,7 @@ struct GTCFR {
         const int first = (int)nodes.size();
         const int depth = sets[pset].depth + 1;
         std::vector<int> joined;          // histories that joined an already expanded set
+        std::vector<std::pair<int, Move>> todo;
         for (const Move& r : replies) {
             World c = w;
             push(c, r);
@@ -254,9 +295,10 @@ struct GTCFR {
             } else s = it->second;
             nodes[h].set = s;
             sets[s].hists.push_back(h);
-            nodes[h].leaf = leaf_value(c);
+            todo.push_back({h, r});
             if (sets[s].expanded && !hist_level) joined.push_back(h);
         }
+        value_children(w, todo, false);
         GNode& n = nodes[k];
         n.first = first; n.n = (int)replies.size(); n.expanded = 1;
         n.set = (int)tQ.size();

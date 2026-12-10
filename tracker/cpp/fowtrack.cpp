@@ -24,6 +24,13 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#ifndef _WIN32
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <csignal>
+extern char** environ;
+#endif
 
 using u64 = uint64_t;
 
@@ -1094,6 +1101,7 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
 }
 // ===================== end search kernel (P3, David) =======================
 
+#include "sfleaf.inc"
 #include "gtcfr.inc"
 
 }  // namespace
@@ -1280,6 +1288,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     G.perfect = params[6] != 0;
     G.leaf_nodes_cap = (long long)params[9];
     G.hist_level = params[10] != 0;
+    G.leaf_mode = (int)params[11]; G.sf_depth = (int)params[12]; G.sf_scale = params[13];
     G.root_fixed.assign(root_fixed, root_fixed + n_moves);
     G.deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget));
     G.nodes.reserve(1 << 16);
@@ -1375,5 +1384,15 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     stats[0] = (long long)G.nodes.size(); stats[1] = (long long)G.sets.size(); stats[2] = exp_sets;
     stats[3] = G.iters; stats[4] = G.leaf_evals; stats[5] = sims; stats[6] = max_ply;
     stats[7] = G.leaf_search_nodes; stats[8] = G.illegal_root; stats[9] = deep_set; stats[10] = G.skipped;
+    stats[11] = G.sf_calls; stats[12] = G.sf_fallback; stats[13] = g_sf.ok ? 1 : 0;
     return 0;
+}
+
+// Stockfish leaf evaluator process (gtcfr leaf_mode 1). Returns 1 when the engine answered.
+FT_API int ft_sf_start(const char* path, int hash_mb) { return g_sf.start(path, hash_mb) ? 1 : 0; }
+FT_API void ft_sf_stop() { g_sf.stop(); }
+// FEN of a board given as fields (tests)
+FT_API void ft_world_fen(const unsigned long long* fields, char* out, int cap) {
+    const std::string f = world_fen(from_fields(fields));
+    std::snprintf(out, cap, "%s", f.c_str());
 }

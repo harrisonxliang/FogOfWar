@@ -7,7 +7,7 @@ import ctypes
 import numpy as np
 
 STATS = ('nodes', 'sets', 'expanded_sets', 'iters', 'leaf_evals', 'sims', 'max_ply', 'leaf_search_nodes',
-         'illegal_root', 'deepest_set', 'skipped')
+         'illegal_root', 'deepest_set', 'skipped', 'sf_calls', 'sf_fallback', 'sf_ok')
 _lib = None
 
 
@@ -27,12 +27,15 @@ def _get():
 
 
 def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2_000_000, leaf_depth=1,
-          flags=15, explore=0.25, full_plies=0, perfect=False, seed=0, min_iters=50, leaf_nodes=0, hist_level=True):
+          flags=15, explore=0.25, full_plies=0, perfect=False, seed=0, min_iters=50, leaf_nodes=0, hist_level=True,
+          leaf='kernel', sf_depth=1, sf_scale=300.0):
     """boards: FowBoards with us (side) to move; weights: chance weight per board; moves: root
     moves. root_fixed: {uci: value} for moves whose value is fixed (e.g. repetition draws).
     Returns dict: sigma, q (average strategies), qbr (their best response), leaf (initial
     depth-`leaf_depth` value), each {uci: float}, plus 'stats' and 'board' (boards x moves:
-    value against their best response per board, NaN where the move is illegal)."""
+    value against their best response per board, NaN where the move is illegal).
+    leaf='sf': children valued by one Stockfish depth-`sf_depth` MultiPV call per expansion
+    (start the engine once with sf_start), win prob sigmoid(cp / sf_scale)."""
     from tracker.cpp_tracker import fields_from_board
     from gt.rsearch import encode_moves
     lib = _get()
@@ -44,13 +47,35 @@ def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2
             fields[11 * i + j] = f[j]
     w = (ctypes.c_double * n)(*[float(x) for x in weights])
     fixed = (ctypes.c_double * m)(*[float((root_fixed or {}).get(mv.uci(), np.nan)) for mv in moves])
-    params = (ctypes.c_double * 11)(seconds, node_cap, leaf_depth, flags, explore, full_plies, int(perfect), seed,
-                                    min_iters, leaf_nodes, int(hist_level))
+    params = (ctypes.c_double * 14)(seconds, node_cap, leaf_depth, flags, explore, full_plies, int(perfect), seed,
+                                    min_iters, leaf_nodes, int(hist_level), 1 if leaf == 'sf' else 0, sf_depth,
+                                    sf_scale)
     sig, q, qbr, lf = [(ctypes.c_double * m)() for _ in range(4)]
-    stats = (ctypes.c_longlong * 11)()
+    stats = (ctypes.c_longlong * len(STATS))()
     per = (ctypes.c_double * (m * n))()
     lib.ft_gtcfr(fields, w, n, int(bool(side)), encode_moves(moves), m, fixed, params, sig, q, qbr, lf, stats, per)
     u = [mv.uci() for mv in moves]
     return {'sigma': dict(zip(u, sig)), 'q': dict(zip(u, q)), 'qbr': dict(zip(u, qbr)), 'leaf': dict(zip(u, lf)),
             'stats': dict(zip(STATS, stats)),
             'board': np.frombuffer(per, dtype=np.float64).reshape(m, n).T.copy()}     # boards x moves
+
+
+def sf_start(path=None, hash_mb=16):
+    """Start the Stockfish leaf-evaluator process (once per bot). True if it answered."""
+    from pathlib import Path
+    lib = _get()
+    lib.ft_sf_start.argtypes = [ctypes.c_char_p, ctypes.c_int]
+    lib.ft_sf_start.restype = ctypes.c_int
+    path = path or str(Path(__file__).resolve().parent.parent / 'third_party/stockfish/linux/stockfish')
+    return bool(lib.ft_sf_start(str(path).encode(), int(hash_mb)))
+
+
+def world_fen(board):
+    """FEN the kernel builds for a board (tests)."""
+    from tracker.cpp_tracker import fields_from_board
+    lib = _get()
+    lib.ft_world_fen.argtypes = [ctypes.POINTER(ctypes.c_ulonglong), ctypes.c_char_p, ctypes.c_int]
+    f = (ctypes.c_ulonglong * 11)(*fields_from_board(board))
+    buf = ctypes.create_string_buffer(128)
+    lib.ft_world_fen(f, buf, 128)
+    return buf.value.decode()

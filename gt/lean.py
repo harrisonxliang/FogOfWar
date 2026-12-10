@@ -294,7 +294,7 @@ def diverse_subset(boards, weights, side, k):
 
 
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
-                 rng=None, q=1.0):
+                 rng=None, q=1.0, leaf='kernel'):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
     predictive CFR+. Each root move is worth its subgame's value against their best
@@ -322,7 +322,7 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
             idx = sorted(cnt); boards = [roots[i] for i in idx]; w = [float(cnt[i]) for i in idx]
     fixed = {m.uci(): 0.5 for m in repeat_draws}
     r = gtcfr(boards, w, me, cand, root_fixed=fixed, seconds=seconds, leaf_depth=leaf_depth,
-              explore=explore, seed=seed)
+              explore=explore, seed=seed, leaf=leaf)
     V = r['board']; wv = np.asarray(w, float)
     table = {}
     for j, m in enumerate(cand):
@@ -403,6 +403,10 @@ def main():
     ap.add_argument('--gt-leaf-depth', type=int, default=2, help='gtcfr: kernel search depth at the leaves')
     ap.add_argument('--gt-explore', type=float, default=0.25, help='gtcfr: exploration share of tree growth')
     ap.add_argument('--gt-top', type=int, default=8, help='gtcfr: moves given to the tree (0 = all)')
+    ap.add_argument('--gt-leaf', default='kernel', choices=('kernel', 'sf'),
+                    help='gtcfr leaves: kernel search (--gt-leaf-depth) or Stockfish depth-1 MultiPV per expansion')
+    ap.add_argument('--stockfish', default=str(ROOT / 'third_party/stockfish/linux/stockfish'),
+                    help='Stockfish binary for --gt-leaf sf')
     ap.add_argument('--gt-diverse', action='store_true',
                     help='gtcfr: pick the tree boards by weighted coverage of opponent placements (else draw by weight)')
     ap.add_argument('--gt-boards', type=int, default=64, help='gtcfr: boards in the tree, drawn by weight (0 = all)')
@@ -432,6 +436,11 @@ def main():
     weighter = make_weighter(args.belief, side)
     weighter.topk, weighter.topk_random = True, 128
     rng = np.random.default_rng(args.seed)
+    if args.solver == 'gtcfr' and args.gt_leaf == 'sf':
+        from gt.gtcfr import sf_start
+        if not sf_start(args.stockfish):                 # fail open: kernel leaves
+            print(f'[lean] Stockfish failed to start ({args.stockfish}); kernel leaves', file=sys.stderr, flush=True)
+            args.gt_leaf = 'kernel'
     print('ready', flush=True)
 
     seen = {}            # (observation, uci) -> times played under that observation
@@ -473,7 +482,8 @@ def main():
             secs = min(args.gt_secs, max(0.3, remaining / 25.0))
             move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
                                            args.gt_explore, int(rng.integers(1 << 31)), top=args.gt_top,
-                                           n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk)
+                                           n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk,
+                                           leaf=args.gt_leaf)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':

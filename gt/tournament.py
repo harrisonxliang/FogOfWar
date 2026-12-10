@@ -51,6 +51,10 @@ def bot_argv(name: str):
                 argv += ['--gt-leaf-depth', p[1:]]
             elif p == 'dv':                                  # diverse tree boards
                 argv += ['--gt-diverse']
+            elif p == 'SF':                                  # Stockfish leaves in gtcfr
+                argv += ['--gt-leaf', 'sf']
+            elif p.startswith('B') and p[1:].isdigit():     # boards in the gtcfr tree
+                argv += ['--gt-boards', p[1:]]
             elif p.startswith('k') and p[1:].isdigit():     # belief-guided tracker cap: share kept by score (%)
                 argv += ['--prior-cap', str(int(p[1:]) / 100.0)]
         return argv
