@@ -243,7 +243,8 @@ class PlannerConfig:
     #    by aggregate / veto / breadth use belief_temp_weight (T=2-3 wins calibration by +1.0 nats). 0 = same.
     belief_temp_weight: float = 0.0
     # 5. Scored-set size (entry --score-cap falls back to this): truth in the scored set 75.5% -> 85.8% at 4096.
-    score_cap: int = 1536
+    #    AB 180+2 vs v17 defaults: 8-3-1 then 8-4 (16-7-1 pooled, 0.69) -> SHIPS Dec 8 (v18).
+    score_cap: int = 4096
     # 7/8. Opening book (bot/opening_book.py + belief/opening_book.json): opening_book 1 = one-move book
     #    (1.d4 / 1...c5 since Dec 8: c5 beats c6 by 0.03-0.10 under every estimator), 2 = observation-keyed
     #    table to ply book_max_ply with edge >= book_min_edge.
@@ -260,6 +261,24 @@ class PlannerConfig:
     #    once our last value exceeds rep_win_value (od1dv534: Qh4-h8-h4 at +600 threw half a point). SHIPPED.
     rep_win_tax: float = 200.0
     rep_win_value: float = 300.0
+    # 13. Stockfish fast path (bot/sf_search.py, Dec 8): plain-board prep instead of set_fen(fen()), bitboard memo
+    #    key, synchronous raw UCI transport instead of python-chess's asyncio thread. Engine command stream and
+    #    values proven identical on 320 pairs; Python share per pair 0.45 -> 0.14 ms, transport -1.5 to -2.4 ms
+    #    under 2-core contention (the arena box). 0 = python-chess transport (sets FOW_SF_RAW=0 before start).
+    sf_raw: float = 1.0
+    # Breadth clip (Dec 8 poisoned-capture autopsy, scratchpad poison/report.md): clip the breadth control
+    #    variate's qsearch values with win_cap / terminal_value like decide.aggregate clips V. Without it B_full
+    #    carries unclipped +100k king-capture worlds (40 mate worlds at 5% mass = +5000 cp added to every column
+    #    of the capture; 3 of the 13 reproduced poisoned queen captures, incl. the two game-losing ones). 0 = off.
+    #    Offline acceptance
+    #    (poison/clip_acceptance.md, 48 positions x 2 seeds): the +-2000-6000 cp artefact is gone (5vmxa8kd
+    #    f6f1 +2011 -> -1005), every big king trap kept, two more played, one 2% gamble that happened to win
+    #    dropped; fires on 1.6% of decisions so self-play cannot judge it -> arena.
+    breadth_clip: float = 0.0
+    # B_full under the sampler's epsilon-mixed measure (B_sample already is). Split out of breadth_clip Dec 8
+    #    evening: the first bclip A/B (clip + this, 60+1) went 2-9-1 and 7-4-1, and the offline acceptance covered
+    #    the clip alone; the measure change touches every decision, the clip 1.6%. 0 = pure softmax (v17).
+    breadth_mixed: float = 0.0
 
 
 METHODS = {

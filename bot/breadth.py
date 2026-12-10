@@ -102,13 +102,32 @@ def qsearch_matrix(worlds_buf, n_worlds, moves_buf, n_moves, side):
     return out.reshape(n_moves, n_worlds)
 
 
-def weighted_breadth(matrix, weights):
+TERMINAL = 40_000.0  # qsearch value at or above this = we capture the king in that world
+
+
+def clip_breadth(matrix, win_cap=0.0, terminal_value=0.0):
+    """Dec 8 (poisoned-capture autopsy): clip B exactly like decide.aggregate
+    clips V. B_full is a mean over the top-512 scored worlds; worlds where a
+    capture takes the king contribute +100k, so 40 mate worlds at 5% mass
+    lifted B_full by +5000 cp and breadth_correct added that to EVERY sampled
+    column of the capture (5vmxa8kd f6f1: +4018..+5729 in 15 attacker worlds
+    where Stockfish said -830..-980). win_cap / terminal_value bound the
+    sampled values but did not reach this term. King-loss values stay raw."""
+    v = np.asarray(matrix, dtype=np.float64)
+    if win_cap and win_cap > 0:
+        v = np.minimum(v, win_cap)
+    if terminal_value and terminal_value > 0:
+        v = np.where(np.asarray(matrix) >= TERMINAL, terminal_value, v)
+    return v
+
+
+def weighted_breadth(matrix, weights, win_cap=0.0, terminal_value=0.0):
     """Per-move weighted mean of B over the worlds where the move is legal
     (weights renormalised per move). NaN for moves legal nowhere."""
     legal = matrix > ILLEGAL / 2
     w = np.asarray(weights, dtype=np.float64)[None, :] * legal
     tot = w.sum(axis=1)
-    vals = np.where(legal, matrix, 0.0)
+    vals = np.where(legal, clip_breadth(matrix, win_cap, terminal_value), 0.0)
     with np.errstate(invalid='ignore', divide='ignore'):
         b = (vals * w).sum(axis=1) / tot
     b[tot <= 0] = np.nan
@@ -119,8 +138,10 @@ class BreadthPass:
     """One per plan_move call: B_full over the scored set computed once, then
     B_sample for each round's picked worlds on demand."""
 
-    def __init__(self, worlds, log_weights, moves, side, max_worlds=1536):
+    def __init__(self, worlds, log_weights, moves, side, max_worlds=1536,
+                 win_cap=0.0, terminal_value=0.0, epsilon=0.0):
         self.ok = False
+        self.win_cap, self.terminal_value = win_cap, terminal_value
         self.n_full = 0
         self.seconds = 0.0
         if not available() or not moves or not worlds:
@@ -132,6 +153,13 @@ class BreadthPass:
             lw = np.asarray(log_weights, dtype=np.float64)
             p = np.exp(lw - lw.max())
             p /= p.sum()
+            if epsilon and epsilon > 0:
+                # Dec 8: B_full under the SAME epsilon-mixed measure the K-sample
+                # is drawn from (B_sample uses agg_weights = that measure
+                # restricted to the sample). Pure softmax here vs mixed there
+                # made (B_full - B_sample) a weight-mismatch term: on a 6-world
+                # set with 3 king-capture worlds it was (0.25-0.31) x 100k cp.
+                p = (1.0 - epsilon) * p + epsilon / n
         else:
             p = np.full(n, 1.0 / n)
         if n > max_worlds:
@@ -148,7 +176,7 @@ class BreadthPass:
         self.index = {mv.uci(): i for i, mv in enumerate(self.moves)}
         matrix = qsearch_matrix(pack_worlds(boards), len(boards), self.moves_buf,
                                 len(self.moves), side)
-        self.b_full = weighted_breadth(matrix, p)
+        self.b_full = weighted_breadth(matrix, p, self.win_cap, self.terminal_value)
         self.n_full = len(boards)
         self.seconds = time.perf_counter() - t0
         _note_cost(self.seconds, len(boards) * len(self.moves))
@@ -166,7 +194,7 @@ class BreadthPass:
         sub_moves = pack_moves(candidates)
         matrix = qsearch_matrix(pack_worlds(picked), len(picked), sub_moves,
                                 len(candidates), self.side)
-        b_sample = weighted_breadth(matrix, agg_weights)
+        b_sample = weighted_breadth(matrix, agg_weights, self.win_cap, self.terminal_value)
         corr = self.b_full[rows] - b_sample
         corr = np.where(np.isfinite(corr), corr, 0.0)
         self.seconds += time.perf_counter() - t0

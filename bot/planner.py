@@ -460,7 +460,11 @@ def plan_move(worlds, legal_moves, side, cfg, budget_s, rng,
                       / (sec_per_pair() * max(1, len(allowed))))
             cap = min(cfg.breadth_worlds, cap)
             if cap >= 32 and now() < deadline:
-                bp = BreadthPass(worlds, weight_lw, allowed, side, max_worlds=cap)
+                clip = float(getattr(cfg, 'breadth_clip', 0.0) or 0.0) > 0
+                bp = BreadthPass(worlds, weight_lw, allowed, side, max_worlds=cap,
+                                 win_cap=getattr(cfg, 'win_cap', 0.0) if clip else 0.0,
+                                 terminal_value=getattr(cfg, 'terminal_value', 0.0) if clip else 0.0,
+                                 epsilon=cfg.epsilon if float(getattr(cfg, 'breadth_mixed', 0.0) or 0.0) > 0 else 0.0)
                 if not bp.ok:
                     bp = None
         except Exception:

@@ -17,6 +17,7 @@ Usage (and the referee invocation for local games):
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -209,6 +210,8 @@ def main():
           f"x{getattr(cfg, 'tracker_weight_lambda', 0.0)}",
           file=sys.stderr, flush=True)  # v16/v17: proof in the arena stderr of which knobs are live
     score_cap = int(args.score_cap or getattr(cfg, 'score_cap', 1536) or 1536)
+    if float(getattr(cfg, 'sf_raw', 1.0) or 0.0) <= 0:
+        os.environ['FOW_SF_RAW'] = '0'  # Dec 8 (#13): keep python-chess as the engine transport for this process
     base = float(header[1])
     tracker = make_tracker(args.tracker, side, int(getattr(cfg, 'tracker_cap', 0) or 0) or args.cap,
                            args.seed, tracker_budget(base),
@@ -225,7 +228,11 @@ def main():
         weighter.topk = cfg.belief_topk > 0
         weighter.topk_random = int(cfg.belief_topk_random)
     if weighter is not None:
-        print('[bot] belief weighting: ON', file=sys.stderr, flush=True)
+        # Dec 9: name the backend + file. The ZIP stages whatever --checkpoint
+        # make_submission got at checkpoints/v1/belief.onnx, so 'ON' alone could
+        # not tell the planes model (checkpoints/v1, Nov 23) from capmark.
+        print(f'[bot] belief weighting: ON ({type(weighter).__name__}, {args.belief})',
+              file=sys.stderr, flush=True)
     if cfg.eval_mode == 'stockfish':
         # Start the engine during init (15 s allowed, ~0.4 s needed) so the
         # first move pays nothing and the banner is in the handshake stderr.

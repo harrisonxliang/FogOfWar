@@ -7,7 +7,14 @@ SHIPPED: 1 (capture_risk_mode), 2 (terminal_value), 3 (conversion_mode), 4 (beli
 A/B results (60+1, 12 games each unless pooled): 2 terminal_value 2500 15-9 pooled -> SHIPPED (v17); 3 conversion
 12-11-1 pooled -> off; 4 T_w 2 5-7 -> off; 1 exact risk 4-8 (over-fires: >= 100 cp on 83% of turns, median 399 cp;
 quiet queen landings double-count the per-world search), captures-only 5-7 -> off pending a redesign that charges
-only the mass the K-sample misses. 5, 10, 11 run at 180+2 (scratchpad/queue_dec8c.sh). Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
+only the mass the K-sample misses. 180+2 results (12 games each): 5 score_cap 4096 8-3-1 (confirmation run queued);
+10 round_admission 4-7-1, with 11 'front' 4-8, with 11 'endgame' 6-6 -> 10 and 11 off. Poisoned-capture autopsy
+(scratchpad/poison/): the real mechanism was the breadth control variate carrying unclipped king-capture mass ->
+breadth_clip knob built (bot/breadth.py), offline acceptance passed, but 60+1 A/Bs 19-27-2 pooled over four runs -> OFF;
+remaining poisoned captures are belief-weight failures (truth rank 5-119 at top-1 0.25-0.82) = next lever.
+13 per-pair fast path built (bot/sf_search.py, knob sf_raw), 180+2 A/B running. 9 CLOSED: the recency gain was a
+smoothing artefact (~0.02 nats/position real); the live candidate is opening_alpha 1 -> 5 (+0.19 nats on the same
+metric, tracker-based check pending). The book's balanced-mean statistic is fragile (+6% games flips 3/59 moves). Tests: bot/test_capture_risk_exact.py, boardeval/test_terminal_value.py, bot/test_conversion.py,
 bot/test_planner_dec8.py, bot/test_opening_book.py, bot/test_round_admission.py, bot/test_timeman.py.
 
 
