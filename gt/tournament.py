@@ -51,6 +51,10 @@ def bot_argv(name: str):
                 argv += ['--gt-leaf-depth', p[1:]]
             elif p == 'dv':                                  # diverse tree boards
                 argv += ['--gt-diverse']
+            elif p == 'V':                                   # tree boards picked by move values (+ worst boards)
+                argv += ['--gt-value-boards']
+            elif p.startswith('D') and p[1:].isdigit():     # Stockfish leaf depth
+                argv += ['--gt-sf-depth', p[1:]]
             elif p == 'SF':                                  # Stockfish leaves in gtcfr
                 argv += ['--gt-leaf', 'sf']
             elif p == 'T':                                   # Obscuro schedule: 2 threads, final CFR, last iterate

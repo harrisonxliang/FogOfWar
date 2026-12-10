@@ -293,6 +293,41 @@ def diverse_subset(boards, weights, side, k):
     return picks, list(mass)
 
 
+def value_subset(boards, weights, side, moves, k, q=0.2, worst_top=8):
+    """k representative boards chosen by what they mean for the decision: each board's vector of
+    move values (depth-1 kernel root search) is clustered by weighted k-medoids (greedy facility
+    location, L1 distance), then the worst board of each of the `worst_top` best moves (by CVaR)
+    is added so a rare board where a good-looking move fails cannot be averaged away. Each pick
+    gets the weight of the boards nearest to it. Returns (indices, weights)."""
+    n = len(boards)
+    w = np.asarray(weights, float)
+    if n <= k:
+        return list(range(n)), list(w)
+    V, G = stage_values(boards, side, moves, 1)
+    table = rank_moves(V, G, w, moves, q, set())
+    Vf = np.where(np.isnan(V), np.nanmean(V, axis=0, keepdims=True), V)
+    Vf = np.where(np.isnan(Vf), 0.5, Vf)
+    D = np.abs(Vf[:, None, :] - Vf[None, :, :]).mean(axis=2)          # n x n
+    cur = np.full(n, D.max() + 1.0)
+    picks = []
+    for _ in range(k):
+        gain = (np.maximum(cur[None, :] - D, 0.0) * w[None, :]).sum(axis=1)
+        gain[picks] = -1.0
+        c = int(np.argmax(gain)); picks.append(c); cur = np.minimum(cur, D[c])
+    ucis = [m.uci() for m in moves]
+    for u in sorted(table, key=lambda u: (table[u][0], table[u][1]), reverse=True)[:worst_top]:
+        col = V[:, ucis.index(u)]
+        if np.all(np.isnan(col)):
+            continue
+        c = int(np.nanargmin(col))
+        if c not in picks:
+            picks.append(c)
+    assign = np.argmin(D[picks], axis=0)
+    assign[picks] = np.arange(len(picks))
+    mass = np.bincount(assign, weights=w, minlength=len(picks))
+    return picks, list(mass)
+
+
 LAST_GTCFR = None
 
 
@@ -318,7 +353,9 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
         sched = dict(sched or {}, gadget=int(gadget), alt=alt, v_prev=v_prev, reuse=reuse)
     if n_boards and n_boards < len(roots):
         rng = rng or np.random.default_rng(seed)
-        if diverse:
+        if diverse == 'value':
+            idx, w = value_subset(roots, weights, me, list(legal), n_boards, q); boards = [roots[i] for i in idx]
+        elif diverse:
             idx, w = diverse_subset(roots, weights, me, n_boards); boards = [roots[i] for i in idx]
         else:
             wa = np.asarray(weights, float)
@@ -542,6 +579,9 @@ def main():
     ap.add_argument('--gt-reuse', action='store_true', help='gtcfr: start from the old subtree of each carried board (with --gt-gadget)')
     ap.add_argument('--gt-gadget', action='store_true',
                     help='gtcfr Stage C: root = carried boards (+ top-up), Resolve/Maxmargin gadget, play the top move')
+    ap.add_argument('--gt-value-boards', action='store_true',
+                    help='gtcfr: pick the tree boards by their move values (k-medoids) + each top move\'s worst board')
+    ap.add_argument('--gt-sf-depth', type=int, default=1, help='gtcfr: Stockfish MultiPV depth at the leaves')
     ap.add_argument('--gt-diverse', action='store_true',
                     help='gtcfr: pick the tree boards by weighted coverage of opponent placements (else draw by weight)')
     ap.add_argument('--gt-boards', type=int, default=64, help='gtcfr: boards in the tree, drawn by weight (0 = all)')
@@ -634,6 +674,8 @@ def main():
             sched = dict(threads=True, final_frac=0.25, last_iterate=True) if args.gt_sched == 'obscuro' else {}
             if args.gt_explore_rule == 'obscuro':
                 sched['explore_mode'] = 1
+            if args.gt_sf_depth != 1:
+                sched['sf_depth'] = args.gt_sf_depth
             if args.gt_opp_sets:
                 sched['opp_sets'] = True
             if args.gt_carry >= 0 or args.gt_gadget:
@@ -641,7 +683,8 @@ def main():
             move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
                                            args.gt_explore, int(rng.integers(1 << 31)),
                                            top=0 if args.gt_explore_rule == 'obscuro' else args.gt_top,
-                                           n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk,
+                                           n_boards=args.gt_boards,
+                                           diverse='value' if args.gt_value_boards else args.gt_diverse, rng=rng, q=args.risk,
                                            leaf=args.gt_leaf, sched=sched or None,
                                            gadget=args.gt_gadget and galt is not None, alt=galt, v_prev=gvprev,
                                            reuse=GADGET_REUSE[0] if args.gt_reuse else None)
