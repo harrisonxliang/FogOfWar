@@ -61,6 +61,15 @@ struct GNode {
     int8_t type, expanded;
     double leaf, chance;    // leaf value; chance weight of the root board
     double rc, ru, v;       // reach (chance x theirs), reach (ours), value this pass
+    int ts = -1;            // their information set (G_THEM nodes, opponent-infoset mode)
+};
+
+// Opponent information set (Stage A): their decisions grouped by what THEY observe; the
+// nodes share one regret block at `off` (G_THEM node .set = off), so no other pass changes.
+struct TSet {
+    std::vector<Move> acts;
+    std::vector<int> nodes;
+    int off = -1;
 };
 
 struct GSet {
@@ -85,6 +94,52 @@ struct GTCFR {
     std::vector<GNode> nodes;
     std::vector<GSet> sets;
     std::unordered_map<GObsKey, int, GObsKeyHash> set_index;
+    // opponent information sets: key = (their previous set, or -(root history+1) at the root:
+    // they know the root board; their previous reply; their view after it; their view after our move)
+    bool opp_sets = false;
+    // Stage C (Obscuro's gadgets, §B.2/C.1): the root boards are nodes 0..n_roots-1. Resolve: the
+    // board comes with its prior (node chance) and the opponent may exit with alternate value
+    // galt[i] (our units). Maxmargin (used while Resolve exits everywhere, i.e. we are safe):
+    // the opponent picks the board, payoff = our value - galt[i]. gw = root weights this pass.
+    bool gadget = false, force_mm = false;   // force_mm: Maxmargin throughout (diagnostic)
+    int n_roots = 0, gmode = 0;
+    long long mm_iters = 0;
+    std::vector<double> galt, gw, rQ, rM, rEnt, mQ, mM, mSig;
+    void gadget_init(int n) {
+        n_roots = n; gw.assign(n, 0.0);
+        rQ.assign(2 * n, 0.0); rM.assign(2 * n, 0.0); rEnt.assign(n, 0.5);
+        mQ.assign(n, 0.0); mM.assign(n, 0.0); mSig.assign(n, 1.0 / n);
+    }
+    void gadget_strategies() {
+        bool safe = true;
+        double ctot = 0;
+        for (int i = 0; i < n_roots; i++) {
+            double s2[2];
+            rm_plus(&rQ[2 * i], &rM[2 * i], s2, 2);
+            rEnt[i] = s2[0];
+            if (s2[0] > 1e-9) safe = false;
+            ctot += nodes[i].chance;
+        }
+        rm_plus(mQ.data(), mM.data(), mSig.data(), n_roots);
+        gmode = (safe || force_mm) ? 1 : 0;
+        if (gmode) mm_iters++;
+        for (int i = 0; i < n_roots; i++) gw[i] = gmode ? mSig[i] * ctot : nodes[i].chance * rEnt[i];
+    }
+    void gadget_update() {          // after backward: nodes[i].v = our value of root board i
+        double mval = 0;
+        for (int i = 0; i < n_roots; i++) mval += mSig[i] * (nodes[i].v - galt[i]);
+        for (int i = 0; i < n_roots; i++) {
+            const double e = nodes[i].v, x = galt[i], c = nodes[i].chance;
+            const double val = rEnt[i] * e + (1 - rEnt[i]) * x;
+            const double re = c * (val - e), rx = c * (val - x);            // the opponent minimises
+            rQ[2 * i] = std::max(0.0, rQ[2 * i] + re); rM[2 * i] = re;
+            rQ[2 * i + 1] = std::max(0.0, rQ[2 * i + 1] + rx); rM[2 * i + 1] = rx;
+            const double rm = mval - (nodes[i].v - galt[i]);
+            mQ[i] = std::max(0.0, mQ[i] + rm); mM[i] = rm;
+        }
+    }
+    std::vector<TSet> tsets;
+    std::unordered_map<GObsKey, int, GObsKeyHash> tset_index;
     // regrets: ours per set (Q, m, S, sigma), theirs per G_THEM node
     std::vector<double> uQ, uM, uS, uSig, tQ, tM, tS, tSig;
     std::vector<double> root_fixed;     // NaN = search; else the value of that root move
@@ -277,18 +332,38 @@ struct GTCFR {
         const int act = k - nodes[ph].first;
         u64 o1[8];
         g_obs(w, us, o1);
-        std::vector<Move> replies;
-        gen_moves(w, ~0ULL, ~0ULL, replies);
+        std::vector<Move> replies, here;
+        gen_moves(w, ~0ULL, ~0ULL, here);
+        int ts = -1;
+        if (opp_sets) {
+            GObsKey tk;
+            const int them = us == WHITE ? BLACK : WHITE;
+            if (nodes[ph].parent < 0) { tk.parent = -(ph + 1); tk.action = -1; }
+            else {
+                const int kp = nodes[ph].parent;
+                tk.parent = nodes[kp].ts; tk.action = ph - nodes[kp].first;
+            }
+            g_obs(nodes[ph].w, them, tk.o);
+            g_obs(w, them, tk.o + 8);
+            auto it = tset_index.find(tk);
+            if (it == tset_index.end()) { ts = (int)tsets.size(); tsets.emplace_back(); tset_index.emplace(tk, ts); }
+            else ts = it->second;
+        }
+        if (ts >= 0 && tsets[ts].off >= 0) replies = tsets[ts].acts;    // the set's moves (they coincide in FoW)
+        else replies = here;
         if (replies.empty()) return;
         const int first = (int)nodes.size();
         const int depth = sets[pset].depth + 1;
         std::vector<int> joined;          // histories that joined an already expanded set
         std::vector<std::pair<int, Move>> todo;
         for (const Move& r : replies) {
+            bool legal_here = ts < 0;
+            if (!legal_here) for (const Move& l : here) if (same_move(l, r)) { legal_here = true; break; }
             World c = w;
-            push(c, r);
+            if (legal_here) push(c, r);
             int h = add_node(c, k, G_US, ch);
             double val;
+            if (!legal_here) { nodes[h].type = G_TERM; nodes[h].leaf = 1.0; continue; }   // cannot happen in FoW; forfeit
             if (decided(c, &val)) { nodes[h].type = G_TERM; nodes[h].leaf = val; continue; }
             GObsKey key;
             key.parent = pset; key.action = act;
@@ -315,11 +390,17 @@ struct GTCFR {
         }
         value_children(w, todo, false);
         GNode& n = nodes[k];
-        n.first = first; n.n = (int)replies.size(); n.expanded = 1;
-        n.set = (int)tQ.size();
         const size_t R = replies.size();
-        tQ.resize(tQ.size() + R, 0.0); tM.resize(tM.size() + R, 0.0); tS.resize(tS.size() + R, 0.0);
-        tSig.resize(tSig.size() + R, 1.0 / R);
+        if (ts >= 0 && tsets[ts].off >= 0) n.set = tsets[ts].off;
+        else {
+            n.set = (int)tQ.size();
+            tQ.resize(tQ.size() + R, 0.0); tM.resize(tM.size() + R, 0.0); tS.resize(tS.size() + R, 0.0);
+            tSig.resize(tSig.size() + R, 1.0 / R);
+            if (ts >= 0) { tsets[ts].off = n.set; tsets[ts].acts = replies; }
+        }
+        if (ts >= 0) tsets[ts].nodes.push_back(k);
+        n.ts = ts;
+        n.first = first; n.n = (int)R; n.expanded = 1;
         for (int h : joined) expand_hist(h);
     }
 
@@ -342,7 +423,7 @@ struct GTCFR {
         for (GSet& S : sets) S.ru = 0;
         for (size_t i = 0; i < nodes.size(); i++) {
             GNode& g = nodes[i];
-            if (g.parent < 0) { g.rc = g.chance; g.ru = 1.0; }
+            if (g.parent < 0) { g.rc = (gadget && (int)i < n_roots) ? gw[i] : g.chance; g.ru = 1.0; }
             // (in two-thread mode a node can exist before its parent is marked expanded: skip it)
             if (g.type == G_US && g.set >= 0 && (g.parent < 0 || nodes[g.parent].expanded)) sets[g.set].ru = g.ru;
             if (!g.expanded) continue;
@@ -350,7 +431,7 @@ struct GTCFR {
                 GNode& c = nodes[g.first + j];
                 // below the root, our reach omits the root move: every root move's subtree is
                 // solved (their replies are optimised even under moves we would not play)
-                if (g.type == G_US) { c.rc = g.rc; c.ru = sets[g.set].parent < 0 ? g.ru : g.ru * usig[sets[g.set].off + j]; }
+                if (g.type == G_US) { c.rc = g.rc; c.ru = (sets[g.set].parent < 0 && !opp_sets) ? g.ru : g.ru * usig[sets[g.set].off + j]; }
                 else { c.rc = g.rc * tsig[g.set + j]; c.ru = g.ru; }
             }
         }
@@ -381,6 +462,7 @@ struct GTCFR {
         const double wt = (double)iters;
         // ours
         our_strategies(); their_strategies();
+        if (gadget) gadget_strategies();
         forward(uSig.data(), tSig.data());
         backward(uSig.data(), tSig.data(), 0);
         std::vector<double> cf(uQ.size(), 0.0), base(sets.size(), 0.0);
@@ -404,16 +486,23 @@ struct GTCFR {
         our_strategies();
         forward(uSig.data(), tSig.data());
         backward(uSig.data(), tSig.data(), 0);
+        // (regrets summed over the nodes of an information set first; one node per set when not opp_sets)
+        std::vector<double> rsum(tQ.size(), 0.0), rthem(tQ.size(), -1.0);
         for (GNode& g : nodes) {
             if (g.type != G_THEM || !g.expanded) continue;
             const double reach_not_them = g.chance * g.ru, reach_them = g.chance > 0 ? g.rc / g.chance : 0;
             for (int j = 0; j < g.n; j++) {
-                double r = reach_not_them * (g.v - nodes[g.first + j].v);      // they minimise
-                tQ[g.set + j] = std::max(0.0, tQ[g.set + j] + r);
-                tM[g.set + j] = r;
-                tS[g.set + j] += wt * reach_them * tSig[g.set + j];
+                rsum[g.set + j] += reach_not_them * (g.v - nodes[g.first + j].v);      // they minimise
+                rthem[g.set + j] = reach_them;                                          // same over a set (perfect recall)
             }
         }
+        for (size_t x = 0; x < tQ.size(); x++) {
+            if (rthem[x] < 0) continue;
+            tQ[x] = std::max(0.0, tQ[x] + rsum[x]);
+            tM[x] = rsum[x];
+            tS[x] += wt * rthem[x] * tSig[x];
+        }
+        if (gadget) gadget_update();
     }
 
     void averages(std::vector<double>& ua, std::vector<double>& ta) {
@@ -545,6 +634,7 @@ struct GTCFR {
     }
     void pure_init_them(int k) {
         const GNode& g = nodes[k];
+        for (int j = 0; j < g.n; j++) if (tQ[g.set + j] != 0) return;     // set already has regrets
         int best = 0;
         for (int j = 1; j < g.n; j++) if (nodes[g.first + j].leaf < nodes[g.first + best].leaf) best = j;
         tQ[g.set + best] = 1e-9;
@@ -637,6 +727,61 @@ struct GTCFR {
             v = br_us_value(g.first + brs[s], ta);
         }
         brv[i] = v;
+        return v;
+    }
+
+    // Their best response at the information-set level when we commit to root move `ra`
+    // (our strategy `ua` below the root): per-board values for the move choice in opp-sets mode.
+    // ruX = our reach below the root (root move excluded), rmove = root move of each node.
+    std::vector<double> ruX, tbv;
+    std::vector<int> rmove, tbr;
+    int cur_ra = -1;
+    void prep_br_them(const double* ua) {
+        ruX.assign(nodes.size(), 0.0); rmove.assign(nodes.size(), -1);
+        for (size_t i = 0; i < nodes.size(); i++) {
+            const GNode& g = nodes[i];
+            if (g.parent < 0) { ruX[i] = 1.0; }
+            if (!g.expanded) continue;
+            for (int j = 0; j < g.n; j++) {
+                const int c = g.first + j;
+                if (g.type == G_US) {
+                    const bool root = sets[g.set].parent < 0;
+                    ruX[c] = root ? ruX[i] : ruX[i] * ua[sets[g.set].off + j];
+                    rmove[c] = root ? j : rmove[i];
+                } else { ruX[c] = ruX[i]; rmove[c] = rmove[i]; }
+            }
+        }
+    }
+    double br_them_value(int i, const double* ua) {
+        if (!std::isnan(tbv[i])) return tbv[i];
+        const GNode& g = nodes[i];
+        double v;
+        if (!g.expanded || g.type == G_TERM) v = g.leaf;
+        else if (g.type == G_US) {
+            v = 0;
+            const double* s = ua + sets[g.set].off;
+            for (int j = 0; j < g.n; j++) if (s[j] > 0) v += s[j] * br_them_value(g.first + j, ua);
+        } else if (g.ts < 0) {
+            v = 1e18;
+            for (int j = 0; j < g.n; j++) v = std::min(v, br_them_value(g.first + j, ua));
+        } else {
+            if (tbr[g.ts] < 0) {
+                const TSet& T = tsets[g.ts];
+                int best = 0; double bv = 1e300;
+                for (int j = 0; j < g.n; j++) {
+                    double x = 0;
+                    for (int k : T.nodes) {
+                        if (!nodes[k].expanded || rmove[k] != cur_ra) continue;
+                        const double wgt = nodes[k].chance * ruX[k];
+                        if (wgt > 0) x += wgt * br_them_value(nodes[k].first + j, ua);
+                    }
+                    if (x < bv) { bv = x; best = j; }
+                }
+                tbr[g.ts] = best;
+            }
+            v = br_them_value(g.first + tbr[g.ts], ua);
+        }
+        tbv[i] = v;
         return v;
     }
 

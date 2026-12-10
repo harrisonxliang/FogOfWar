@@ -297,7 +297,7 @@ LAST_GTCFR = None
 
 
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
-                 rng=None, q=1.0, leaf='kernel', sched=None):
+                 rng=None, q=1.0, leaf='kernel', sched=None, gadget=False, alt=None, v_prev=0.0):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
     predictive CFR+. Each root move is worth its subgame's value against their best
@@ -313,6 +313,9 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
         _, first = choose(roots, weights, me, legal, q, repeat_draws)
         keep = set(sorted(first, key=lambda u: (first[u][0], first[u][1], u), reverse=True)[:top])
         cand = [m for m in cand if m.uci() in keep]
+    if gadget:                                # Stage C: the given boards and prior, as they are
+        n_boards = 0
+        sched = dict(sched or {}, gadget=int(gadget), alt=alt, v_prev=v_prev)
     if n_boards and n_boards < len(roots):
         rng = rng or np.random.default_rng(seed)
         if diverse:
@@ -338,7 +341,10 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
         vals, ws = V[ok, j], wv[ok]
         table[u] = (round(cvar(vals, ws, q), 4), round(float(vals @ ws / ws.sum()), 4), round(r['sigma'][u], 3),
                     round(r['leaf'][u], 4))
-    best = max(table, key=lambda u: (table[u][0], table[u][1], u))
+    if gadget:                                # Obscuro: play the top move of the gadget-solved strategy
+        best = max(table, key=lambda u: (table[u][2], table[u][0], table[u][1], u))
+    else:
+        best = max(table, key=lambda u: (table[u][0], table[u][1], u))
     return chess.Move.from_uci(best), table, r['stats']
 
 
@@ -385,6 +391,111 @@ def make_roots(tracker, weighter, relax, side, obs, n_roots, uniform, relax_shar
     return roots, ws, {'relaxed': len(rel), 'check_boards': n_chk, 'junk': junk}
 
 
+def carry_state(move, side):
+    """Stage B: after playing `move` out of the last gtcfr tree (kept with keep=True), the boards
+    after each of their possible replies, weighted by the tree's chance x their equilibrium
+    probability of the reply. Returns {board key: [fields, mass]} or None."""
+    from gt.gtcfr import carry
+    if LAST_GTCFR is None:
+        return None
+    r, cand, _ = LAST_GTCFR
+    ucis = [m.uci() for m in cand]
+    if move.uci() not in ucis:
+        return None
+    got = carry(ucis.index(move.uci()))
+    if got is None or not len(got[1]):
+        return None
+    _, mass, fields, val = got
+    out = {}
+    for f, m, v in zip(fields, mass, val):
+        k = f[:9].tobytes()                   # pieces, colours, castling (turn / ep ignored)
+        e = out.setdefault(k, [f, 0.0, 0.0, 0.0])
+        e[1] += float(m)
+        if not np.isnan(v):                    # mass-weighted old-tree value (Stage C alternate value)
+            e[2] += (float(m) + 1e-12) * float(v); e[3] += float(m) + 1e-12
+    CARRY_VPREV[0] = float(r['q'].get(move.uci(), 0.0))
+    return out
+
+
+CARRY_VPREV = [0.0]
+
+
+def gadget_roots(roots, ws, carried, tracker, side, obs, min_boards=256, max_carried=512):
+    """Stage C root (Obscuro §C.1): the boards carried from the last tree that are still
+    possible (largest carried mass first, at most max_carried), topped up with the usual roots
+    (largest weight first) to min_boards. Prior = 1/2 carried mass + 1/2 uniform; alternate value
+    = the board's value in the old tree (NaN = new board: the kernel uses max(eval, v_prev)).
+    Returns (boards, prior, alt, v_prev, info)."""
+    from tracker.cpp_tracker import board_from_fields
+    from referee import observation
+    keep = []
+    if carried:
+        keys = {row[:9].tobytes() for row in tracker.dump_fields()} if tracker.exact else None
+        for k, (f, m, vm, mm) in carried.items():
+            if keys is not None and k not in keys:
+                continue
+            b = board_from_fields(f); b.turn = side
+            if keys is None and observation(b, side) != obs:
+                continue
+            keep.append((b, m, vm / mm if mm > 0 else float('nan')))
+        keep.sort(key=lambda t: -t[1])
+        keep = keep[:max_carried]
+    out_b, mass, alt, seen = [], [], [], set()
+    for b, m, a in keep:
+        if b.board_fen() in seen:
+            continue
+        seen.add(b.board_fen()); out_b.append(b); mass.append(m); alt.append(a)
+    for i in np.argsort(-np.asarray(ws, float), kind='stable'):
+        if len(out_b) >= min_boards and keep:
+            break
+        b = roots[int(i)]
+        if b.board_fen() in seen:
+            continue
+        seen.add(b.board_fen()); out_b.append(b); mass.append(0.0); alt.append(float('nan'))
+    mass = np.asarray(mass, float); n = len(out_b)
+    if mass.sum() > 0:
+        prior = 0.5 * mass / mass.sum() + 0.5 / n
+    else:
+        prior = np.full(n, 1.0 / n)
+    v_prev = CARRY_VPREV[0] if keep else 0.0
+    return out_b, list(prior), alt, v_prev, {'carried': len(keep), 'gadget_boards': n}
+
+
+def apply_carry(roots, ws, carried, tracker, side, obs, mix):
+    """Stage B root weights: the carried boards that the tracker still allows (or, once the
+    tracker is inexact, that match what we see), weighted by their carried mass, take 1 - mix
+    of the weight; the usual roots (belief / uniform / relaxed, check multiplier) take mix.
+    Returns (roots, weights, info)."""
+    from tracker.cpp_tracker import board_from_fields
+    from referee import observation
+    from gt.gtcfr import STATS  # noqa: F401
+    keys = {row[:9].tobytes() for row in tracker.dump_fields()} if tracker.exact else None
+    keep = []
+    for k, (f, m) in carried.items():
+        if keys is not None:
+            if k not in keys:
+                continue
+            b = board_from_fields(f); b.turn = side
+        else:
+            b = board_from_fields(f); b.turn = side
+            if observation(b, side) != obs:
+                continue
+        keep.append((b, m))
+    if not keep:
+        return roots, ws, {'carried': 0}
+    tot_c = sum(m for _, m in keep)
+    tot_b = float(sum(ws))
+    merged = {}
+    for b, m in keep:
+        merged[b.board_fen()] = [b, (1.0 - mix) * m / tot_c]
+    for b, w in zip(roots, ws):
+        e = merged.setdefault(b.board_fen(), [b, 0.0])
+        e[1] += mix * w / tot_b
+    out_b = [e[0] for e in merged.values()]
+    out_w = [e[1] * 512.0 for e in merged.values()]            # same scale as draw counts
+    return out_b, out_w, {'carried': len(keep), 'carried_mass': round(tot_c, 4)}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--risk', type=float, default=1.0, help='CVaR share q in (0, 1]; 1 = risk-neutral')
@@ -418,6 +529,12 @@ def main():
     ap.add_argument('--gt-explore-rule', default='rr', choices=('rr', 'obscuro'),
                     help="gtcfr growth: 'rr' = --gt-top shortlist grown round robin + eps exploration; 'obscuro' = all "
                          "legal moves, Obscuro's exploring rule (1/2 support-uniform + 1/2 PUCT with variance), pure init")
+    ap.add_argument('--gt-carry', type=float, default=-1.0,
+                    help='Stage B: weight the root by the last tree (chance x their equilibrium reply '
+                         'probabilities); the value is the share left to the usual weights (-1 = off)')
+    ap.add_argument('--gt-opp-sets', action='store_true', help='gtcfr Stage A: opponent information sets')
+    ap.add_argument('--gt-gadget', action='store_true',
+                    help='gtcfr Stage C: root = carried boards (+ top-up), Resolve/Maxmargin gadget, play the top move')
     ap.add_argument('--gt-diverse', action='store_true',
                     help='gtcfr: pick the tree boards by weighted coverage of opponent placements (else draw by weight)')
     ap.add_argument('--gt-boards', type=int, default=64, help='gtcfr: boards in the tree, drawn by weight (0 = all)')
@@ -455,6 +572,7 @@ def main():
     print('ready', flush=True)
 
     seen = {}            # (observation, uci) -> times played under that observation
+    carried = None       # Stage B: {board key: [fields, mass]} from the last tree
     prev_vis_check = False
     last_obs = ''
     for raw in sys.stdin:
@@ -486,6 +604,21 @@ def main():
         mult = args.check_mult_after if prev_vis_check else args.check_mult
         roots, ws, info = make_roots(tracker, weighter, relax, side, last_obs, n_roots, args.uniform,
                                      args.relax, rng, args.score_cap, check_mult=mult)
+        galt, gvprev = None, 0.0
+        if args.gt_gadget and args.solver == 'gtcfr':
+            try:
+                roots, ws, galt, gvprev, cinfo = gadget_roots(roots, ws, carried, tracker, side, last_obs)
+                info.update(cinfo)
+            except Exception as error:          # noqa: BLE001  fail open: usual roots, no alternate values
+                print(f'[lean] gadget roots failed ({error})', file=sys.stderr, flush=True)
+            carried = None
+        if carried is not None:
+            try:
+                roots, ws, cinfo = apply_carry(roots, ws, carried, tracker, side, last_obs, args.gt_carry)
+                info.update(cinfo)
+            except Exception as error:          # noqa: BLE001  fail open: usual weights
+                print(f'[lean] carry failed ({error})', file=sys.stderr, flush=True)
+            carried = None
         prev_vis_check = visible_check(last_obs, side)
         repeat_draws = {m for m in legal if seen.get((last_obs, m.uci()), 0) >= 2}
         deep = {}
@@ -494,11 +627,16 @@ def main():
             sched = dict(threads=True, final_frac=0.25, last_iterate=True) if args.gt_sched == 'obscuro' else {}
             if args.gt_explore_rule == 'obscuro':
                 sched['explore_mode'] = 1
+            if args.gt_opp_sets:
+                sched['opp_sets'] = True
+            if args.gt_carry >= 0 or args.gt_gadget:
+                sched['keep'] = True
             move, table, st = choose_gtcfr(roots, ws, side, legal, repeat_draws, secs, args.gt_leaf_depth,
                                            args.gt_explore, int(rng.integers(1 << 31)),
                                            top=0 if args.gt_explore_rule == 'obscuro' else args.gt_top,
                                            n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk,
-                                           leaf=args.gt_leaf, sched=sched or None)
+                                           leaf=args.gt_leaf, sched=sched or None,
+                                           gadget=args.gt_gadget and galt is not None, alt=galt, v_prev=gvprev)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':
@@ -518,6 +656,12 @@ def main():
         if move is None:
             move = legal[0]
         seen[(last_obs, move.uci())] = seen.get((last_obs, move.uci()), 0) + 1
+        if (args.gt_carry >= 0 or args.gt_gadget) and 'gtcfr' in deep:
+            try:
+                carried = carry_state(move, side)
+            except Exception as error:          # noqa: BLE001
+                print(f'[lean] carry state failed ({error})', file=sys.stderr, flush=True)
+                carried = None
         tracker.record_move(move)
         if relax is not None:
             relax.record_move(move)

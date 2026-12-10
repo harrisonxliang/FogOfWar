@@ -14,6 +14,7 @@
 // C++17 only.
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <cmath>
@@ -1106,6 +1107,13 @@ double r_search(const World& w, RCtx& c, int depth, double alpha, double beta, i
 
 #include "sfleaf.inc"
 #include "gtcfr.inc"
+struct GCarry { std::unique_ptr<GTCFR> G; std::vector<double> ta; std::vector<int> roots; };
+static GCarry g_carry;
+// Stage C inputs for the next ft_gtcfr call: alternate value per board (NaN = new board:
+// max(best leaf of its moves, v_prev), i.e. Obscuro's min{eval, v*} from the opponent's side)
+static std::vector<double> g_alt;
+static double g_alt_vprev = 0.0;
+
 
 }  // namespace
 
@@ -1287,7 +1295,8 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     const auto t0 = Clock::now();
     const double budget = params[0];
     const long long node_cap = (long long)params[1];
-    GTCFR G(side ? WHITE : BLACK, (int)params[2], (int)params[3], params[4], (u64)params[7]);
+    auto Gp = std::make_unique<GTCFR>(side ? WHITE : BLACK, (int)params[2], (int)params[3], params[4], (u64)params[7]);
+    GTCFR& G = *Gp;
     G.perfect = params[6] != 0;
     G.leaf_nodes_cap = (long long)params[9];
     G.hist_level = params[10] != 0;
@@ -1298,6 +1307,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     const bool last_iterate = params[16] != 0;                             // play the last iterate, not the average
     const bool threaded = params[17] != 0;                                 // CFR and growth in two threads
     G.explore_mode = (int)params[19];
+    G.opp_sets = params[20] != 0 && !G.perfect;
     G.root_fixed.assign(root_fixed, root_fixed + n_moves);
     G.deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget));
     G.nodes.reserve(1 << 16);
@@ -1322,6 +1332,26 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         G.uQ.assign(A, 0.0); G.uM.assign(A, 0.0); G.uS.assign(A, 0.0); G.uSig.assign(A, 1.0 / A);
         S.expanded = true;
         for (int h : roots) G.expand_hist(h);
+    }
+    if (params[22] != 0) {          // Stage C gadget
+        G.gadget = true;
+        G.force_mm = params[22] >= 2;
+        G.gadget_init((int)n_boards);
+        G.galt.assign(n_boards, 0.0);
+        for (long long b = 0; b < n_boards; b++) {
+            double a = (long long)g_alt.size() == n_boards ? g_alt[b] : std::nan("");
+            if (std::isnan(a)) {
+                const GNode& g = G.nodes[roots[b]];
+                double best = 0;
+                for (int j = 0; j < g.n; j++) {
+                    const GNode& c = G.nodes[g.first + j];
+                    if (c.set == -2) continue;
+                    best = std::max(best, c.type == G_TERM ? c.leaf : c.leaf);
+                }
+                a = std::max(best, g_alt_vprev);
+            }
+            G.galt[b] = a;
+        }
     }
     // optional full-width plies (tests): reply, our move, reply, ...
     for (int p = 0; p < (int)params[5]; p++) {
@@ -1439,9 +1469,27 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         num[a] = 0;
     }
     G.backward(ua.data(), ta.data(), 1);
-    for (int h : roots) {
-        const GNode& g = G.nodes[h];
-        for (int a = 0; a < g.n; a++) num[a] += g.chance * G.nodes[g.first + a].v;
+    // value of each root move per board against their best response: per node (they know the
+    // board) or, with opponent information sets, per information set given we commit to the move
+    std::vector<double> brv((size_t)(n_moves * n_boards), 0.0);
+    if (G.opp_sets) {
+        G.prep_br_them(ua.data());
+        for (long long a = 0; a < n_moves; a++) {
+            G.tbv.assign(G.nodes.size(), std::nan("")); G.tbr.assign(G.tsets.size(), -1); G.cur_ra = (int)a;
+            for (long long b = 0; b < n_boards; b++) {
+                const GNode& g = G.nodes[roots[b]];
+                brv[a * n_boards + b] = G.br_them_value(g.first + (int)a, ua.data());
+            }
+        }
+    } else {
+        for (long long b = 0; b < n_boards; b++) {
+            const GNode& g = G.nodes[roots[b]];
+            for (long long a = 0; a < n_moves; a++) brv[a * n_boards + b] = G.nodes[g.first + a].v;
+        }
+    }
+    for (long long b = 0; b < n_boards; b++) {
+        const GNode& g = G.nodes[roots[b]];
+        for (long long a = 0; a < n_moves; a++) num[a] += g.chance * brv[a * n_boards + b];
     }
     for (long long a = 0; a < n_moves; a++) out_qbr[a] = den[a] > 0 ? num[a] / den[a] : 0;
     // per board (n_moves x n_boards): value against their best response; NaN where illegal
@@ -1450,7 +1498,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
             const GNode& g = G.nodes[roots[b]];
             for (long long a = 0; a < n_moves; a++) {
                 const GNode& c = G.nodes[g.first + a];
-                out_board[a * n_boards + b] = c.set == -2 ? std::nan("") : c.v;
+                out_board[a * n_boards + b] = c.set == -2 ? std::nan("") : brv[a * n_boards + b];
             }
         }
     long long exp_sets = 0, deep_set = 0, max_ply = 0;
@@ -1463,8 +1511,68 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
     stats[3] = G.iters; stats[4] = G.leaf_evals; stats[5] = sims; stats[6] = max_ply;
     stats[7] = G.leaf_search_nodes; stats[8] = G.illegal_root; stats[9] = deep_set; stats[10] = G.skipped;
     stats[11] = G.sf_calls; stats[12] = G.sf_fallback; stats[13] = g_sf.ok ? 1 : 0;
+    {   // opponent information sets: how many, and how many merge more than one node
+        long long multi = 0;
+        for (const TSet& T : G.tsets) if (T.nodes.size() > 1) multi++;
+        stats[14] = (long long)G.tsets.size(); stats[15] = multi;
+    }
     if (out_extra) diag(nullptr, out_extra + mn + 2 * n_moves, out_extra + mn + 3 * n_moves);
+    if (G.gadget) {
+        stats[16] = G.mm_iters; stats[17] = G.gmode;
+        long long unsafe = 0;
+        for (int i = 0; i < G.n_roots; i++) if (G.rEnt[i] > 0.01) unsafe++;
+        stats[18] = unsafe;
+    }
+    if (params[21] != 0) {           // keep the tree for ft_gtcfr_carry (Stage B: weights of the next root)
+        G.forward(ua.data(), ta.data());              // node values under the played strategies
+        G.backward(ua.data(), ta.data(), 0);          // (alternate values of the next root, Stage C)
+        g_carry.ta = ta; g_carry.roots = roots; g_carry.G = std::move(Gp);
+    } else g_carry.G.reset();
     return 0;
+}
+
+// Stage B (Obscuro's KLUSS weights): after we play root move `move_idx` of the kept tree,
+// every (root board, their reply) pair with mass = chance of the board x their strategy's
+// probability of the reply (uniform over replies where their node was never expanded).
+// Writes up to `cap` entries: root index, mass (summing to 1 over legal boards), the board
+// after the reply (11 fields). Returns the count (-1: no kept tree).
+FT_API long long ft_gtcfr_carry(long long move_idx, long long cap, long long* out_root, double* out_mass,
+                                unsigned long long* out_fields, double* out_val) {
+    if (!g_carry.G) return -1;
+    GTCFR& G = *g_carry.G;
+    double tot = 0;
+    for (int h : g_carry.roots) {
+        const GNode& g = G.nodes[h];
+        if (move_idx < 0 || move_idx >= g.n) return -1;
+        if (G.nodes[g.first + move_idx].set != -2) tot += g.chance;
+    }
+    long long n = 0;
+    std::vector<Move> rs;
+    for (size_t b = 0; b < g_carry.roots.size(); b++) {
+        const GNode& g = G.nodes[g_carry.roots[b]];
+        const int k = g.first + (int)move_idx;
+        const GNode& c = G.nodes[k];
+        if (c.set == -2 || tot <= 0 || c.type != G_THEM) continue;    // illegal here, or the game ended
+        auto put = [&](const World& w, double m, double v) {
+            if (n >= cap) return;
+            out_root[n] = (long long)b; out_mass[n] = m; to_fields(w, out_fields + 11 * n); out_val[n] = v; n++;
+        };
+        if (c.expanded) {
+            for (int j = 0; j < c.n; j++) {
+                const GNode& d = G.nodes[c.first + j];
+                put(d.w, g.chance / tot * g_carry.ta[c.set + j], d.v);
+            }
+        } else {
+            rs.clear();
+            gen_moves(c.w, ~0ULL, ~0ULL, rs);
+            for (const Move& r : rs) { World x = c.w; push(x, r); put(x, g.chance / tot / rs.size(), std::nan("")); }
+        }
+    }
+    return n;
+}
+FT_API void ft_gtcfr_free() { g_carry.G.reset(); }
+FT_API void ft_gtcfr_set_alt(const double* alt, long long n, double v_prev) {
+    g_alt.assign(alt, alt + n); g_alt_vprev = v_prev;
 }
 
 // Stockfish leaf evaluator process (gtcfr leaf_mode 1). Returns 1 when the engine answered.
