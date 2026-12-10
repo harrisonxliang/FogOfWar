@@ -328,6 +328,28 @@ def value_subset(boards, weights, side, moves, k, q=0.2, worst_top=8):
     return picks, list(mass)
 
 
+SHORTLIST_SF = [None]      # Stockfish process for --gt-shortlist union (gt.shortlist_check.SF)
+
+
+def sf_mean_rank(roots, weights, me, legal, seed, n=16, depth=4):
+    """Moves ranked by mean Stockfish win probability (depth-`depth` MultiPV, full board) over `n`
+    boards drawn by weight; boards Stockfish cannot take (a king capturable) are skipped."""
+    import math
+    from gt.shortlist_check import ok_fen
+    sf = SHORTLIST_SF[0]
+    wa = np.asarray(weights, float)
+    tot, cnt = {}, {}
+    for i in np.random.default_rng(seed).choice(len(roots), size=n, p=wa / wa.sum()):
+        f = ok_fen(roots[int(i)], me)
+        if not f:
+            continue
+        for u, cp in sf.scores(f, depth).items():
+            tot[u] = tot.get(u, 0.0) + 1.0 / (1.0 + math.exp(-max(-3000, min(3000, cp)) / 300.0))
+            cnt[u] = cnt.get(u, 0) + 1
+    ucis = {m.uci() for m in legal}
+    return sorted((u for u in tot if u in ucis), key=lambda u: tot[u] / cnt[u], reverse=True)
+
+
 LAST_GTCFR = None
 
 
@@ -346,7 +368,20 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
     cand, boards, w = list(legal), roots, list(weights)
     if top and len(cand) > top:
         _, first = choose(roots, weights, me, legal, q, repeat_draws)
-        keep = set(sorted(first, key=lambda u: (first[u][0], first[u][1], u), reverse=True)[:top])
+        safety = sorted(first, key=lambda u: (first[u][0], first[u][1], u), reverse=True)
+        keep = safety[:top]
+        if SHORTLIST_SF[0] is not None:        # union: half by mean Stockfish value, half by capture safety
+            try:
+                sfm = sf_mean_rank(roots, weights, me, legal, seed)
+                keep = list(dict.fromkeys(sfm[:top // 2] + safety[:top - top // 2]))
+                for u in sfm[top // 2:] + safety[top - top // 2:]:
+                    if len(keep) >= top:
+                        break
+                    if u not in keep:
+                        keep.append(u)
+            except Exception as error:      # noqa: BLE001  fail open: safety shortlist
+                print(f'[lean] Stockfish shortlist failed ({error})', file=sys.stderr, flush=True)
+        keep = set(keep)
         cand = [m for m in cand if m.uci() in keep]
     if gadget:                                # Stage C: the given boards and prior, as they are
         n_boards = 0
@@ -579,6 +614,9 @@ def main():
     ap.add_argument('--gt-reuse', action='store_true', help='gtcfr: start from the old subtree of each carried board (with --gt-gadget)')
     ap.add_argument('--gt-gadget', action='store_true',
                     help='gtcfr Stage C: root = carried boards (+ top-up), Resolve/Maxmargin gadget, play the top move')
+    ap.add_argument('--gt-shortlist', default='safety', choices=('safety', 'union'),
+                    help="gtcfr moves: 'safety' = top --gt-top by capture-only CVaR; 'union' = half by mean Stockfish "
+                         "value over 16 boards (depth 4) + half by capture safety")
     ap.add_argument('--gt-value-boards', action='store_true',
                     help='gtcfr: pick the tree boards by their move values (k-medoids) + each top move\'s worst board')
     ap.add_argument('--gt-sf-depth', type=int, default=1, help='gtcfr: Stockfish MultiPV depth at the leaves')
@@ -616,6 +654,12 @@ def main():
         if not sf_start(args.stockfish):                 # fail open: kernel leaves
             print(f'[lean] Stockfish failed to start ({args.stockfish}); kernel leaves', file=sys.stderr, flush=True)
             args.gt_leaf = 'kernel'
+    if args.solver == 'gtcfr' and args.gt_shortlist == 'union':
+        try:
+            from gt.shortlist_check import SF
+            SHORTLIST_SF[0] = SF(args.stockfish)
+        except Exception as error:              # noqa: BLE001  fail open: safety shortlist
+            print(f'[lean] shortlist Stockfish failed to start ({error})', file=sys.stderr, flush=True)
     print('ready', flush=True)
 
     seen = {}            # (observation, uci) -> times played under that observation

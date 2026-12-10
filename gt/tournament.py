@@ -51,6 +51,8 @@ def bot_argv(name: str):
                 argv += ['--gt-leaf-depth', p[1:]]
             elif p == 'dv':                                  # diverse tree boards
                 argv += ['--gt-diverse']
+            elif p == 'U':                                   # shortlist: half Stockfish mean, half capture safety
+                argv += ['--gt-shortlist', 'union']
             elif p == 'V':                                   # tree boards picked by move values (+ worst boards)
                 argv += ['--gt-value-boards']
             elif p.startswith('D') and p[1:].isdigit():     # Stockfish leaf depth

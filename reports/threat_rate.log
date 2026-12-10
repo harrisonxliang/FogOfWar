@@ -1,0 +1,5 @@
+300 arena games, 13934 hidden non-capturing moves
+  plies 6-30: gives check: real 0.9% vs random hidden move 0.4%   new attack on a piece (N+ or undefended): real 12.5% vs random 9.2%   (n=3893)
+  plies 30-60: gives check: real 1.6% vs random hidden move 0.4%   new attack on a piece (N+ or undefended): real 17.4% vs random 10.2%   (n=4001)
+  plies 60-400: gives check: real 3.1% vs random hidden move 1.4%   new attack on a piece (N+ or undefended): real 11.0% vs random 8.8%   (n=6040)
+  all: check 2.1% vs 0.8% (x2.6);  new attack 13.3% vs 9.3% (x1.4)
