@@ -202,12 +202,24 @@ def main():
           f"terminal={int(getattr(cfg, 'terminal_value', 0) or 0)} crisk={getattr(cfg, 'capture_risk_mode', 'table')}/{getattr(cfg, 'capture_risk', 0)} "
           f"conv={getattr(cfg, 'conversion_mode', 0)} Tw={getattr(cfg, 'belief_temp_weight', 0)} score_cap={args.score_cap or getattr(cfg, 'score_cap', 1536)} "
           f"book={getattr(cfg, 'opening_book', 0)} admit={getattr(cfg, 'round_admission', 0)} tm={getattr(cfg, 'tm_profile', 'v16')} "
-          f"rep_win={int(getattr(cfg, 'rep_win_tax', 0) or 0)}",
+          f"rep_win={int(getattr(cfg, 'rep_win_tax', 0) or 0)} "
+          f"enum=bnb{int(getattr(cfg, 'tracker_bnb', 0) or 0)}/merge{int(getattr(cfg, 'tracker_park_merge', 0) or 0)}"
+          f"/pmin{int(getattr(cfg, 'tracker_prior_min', PRIOR_MIN_S))}/cap{int(getattr(cfg, 'tracker_cap', 0) or 0)}"
+          f"/bl{int(getattr(cfg, 'tracker_backlog', 0) or 0)}/w{int(getattr(cfg, 'tracker_weight_mode', 0) or 0)}"
+          f"x{getattr(cfg, 'tracker_weight_lambda', 0.0)}",
           file=sys.stderr, flush=True)  # v16/v17: proof in the arena stderr of which knobs are live
     score_cap = int(args.score_cap or getattr(cfg, 'score_cap', 1536) or 1536)
     base = float(header[1])
-    tracker = make_tracker(args.tracker, side, args.cap, args.seed, tracker_budget(base),
+    tracker = make_tracker(args.tracker, side, int(getattr(cfg, 'tracker_cap', 0) or 0) or args.cap,
+                           args.seed, tracker_budget(base),
                            park=int(getattr(cfg, 'tracker_park', 0) or 0))
+    if hasattr(tracker, 'set_enum_knobs'):
+        tracker.set_enum_knobs(bnb=int(getattr(cfg, 'tracker_bnb', 0) or 0),
+                               park_merge=int(getattr(cfg, 'tracker_park_merge', 0) or 0),
+                               backlog=int(getattr(cfg, 'tracker_backlog', 0) or 0),
+                               weight_mode=int(getattr(cfg, 'tracker_weight_mode', 0) or 0),
+                               weight_lambda=float(getattr(cfg, 'tracker_weight_lambda', 0.0) or 0.0))
+    prior_min = int(getattr(cfg, 'tracker_prior_min', PRIOR_MIN_S))
     weighter = None if args.no_belief else make_weighter(args.belief, side)
     if weighter is not None:
         weighter.topk = cfg.belief_topk > 0
@@ -249,7 +261,7 @@ def main():
             if weighter is not None:
                 try:
                     weighter.observe(line)
-                    if (cfg.tracker_prior > 0 and tracker.size() >= PRIOR_MIN_S
+                    if (cfg.tracker_prior > 0 and tracker.size() >= prior_min
                             and hasattr(weighter, 'log_marginals')
                             and hasattr(tracker, 'set_prior')):
                         try:   # the cap prior is optional: never let it cost the belief

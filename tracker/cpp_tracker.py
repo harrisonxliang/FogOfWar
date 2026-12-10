@@ -70,6 +70,15 @@ def load():
     lib.ft_stats.argtypes = [vp, ctypes.POINTER(ctypes.c_longlong)]
     if hasattr(lib, 'ft_set_prior'):  # older builds lack it: capping stays uniform
         lib.ft_set_prior.argtypes = [vp, ctypes.POINTER(ctypes.c_double), dbl]
+    if hasattr(lib, 'ft_score'):
+        lib.ft_score.restype = ll
+        lib.ft_score.argtypes = [vp, ctypes.POINTER(ctypes.c_double), ctypes.c_ulonglong,
+                                 ctypes.POINTER(ctypes.c_double)]
+    if hasattr(lib, 'ft_set_cut'):
+        lib.ft_set_cut.argtypes = [vp, ll, dbl, dbl, dbl]
+    for name in ('ft_set_bnb', 'ft_set_park_merge', 'ft_set_backlog', 'ft_set_weight_mode'):
+        if hasattr(lib, name):
+            getattr(lib, name).argtypes = [vp, ll]
     if hasattr(lib, 'ft_set_park'):
         lib.ft_set_park.argtypes = [vp, ll]
         lib.ft_park_stats.argtypes = [vp, ctypes.POINTER(ctypes.c_longlong)]
@@ -209,6 +218,20 @@ class CppTracker:
         self.stats['sizes'].append(self.size())
         self.stats['times'].append(time.perf_counter() - started)
 
+    def set_enum_knobs(self, bnb: int = 0, park_merge: int = 0, backlog: int = 0,
+                       weight_mode: int = 0, weight_lambda: float = 0.0) -> bool:
+        """Dec 8 enumeration knobs (tracker/cpp: ft_set_bnb, ft_set_park_merge,
+        ft_set_backlog, ft_set_weight_mode, ft_set_cut); False (no-op) when the
+        loaded library predates them."""
+        if not hasattr(self.lib, 'ft_set_backlog'):
+            return False
+        self.lib.ft_set_bnb(self.handle, int(bnb))
+        self.lib.ft_set_park_merge(self.handle, int(park_merge))
+        self.lib.ft_set_backlog(self.handle, int(backlog))
+        self.lib.ft_set_weight_mode(self.handle, int(weight_mode))
+        self.lib.ft_set_cut(self.handle, 0, 1.0, 0.0, float(weight_lambda))
+        return True
+
     def park_stats(self):
         """(groups parked, groups merged, groups dropped, worlds recovered,
         groups waiting, size of the oldest waiting group); zeros if unsupported."""
@@ -247,6 +270,23 @@ class CppTracker:
 
     def worlds(self):
         return LazyWorlds(self, first=self.danger_index())
+
+    def score_all(self, log_probs, unseen_squares):
+        """Capmark log-score of every world in S, in S order (same values as
+        CapmarkWeighter.score_fields(dump_fields()) up to float summation
+        order), or None when the loaded library lacks ft_score."""
+        if not hasattr(self.lib, 'ft_score'):
+            return None
+        import numpy as np
+        table = np.ascontiguousarray(log_probs, dtype=np.float64).reshape(64 * 7)
+        mask = 0
+        for sq in unseen_squares:
+            mask |= 1 << int(sq)
+        n = self.size()
+        out = np.empty(max(n, 1), dtype=np.float64)
+        got = self.lib.ft_score(self.handle, table.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                mask, out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+        return out[:int(got)]
 
     def dump_fields(self):
         """All worlds as an (n, 11) uint64 array in the kernel's field layout

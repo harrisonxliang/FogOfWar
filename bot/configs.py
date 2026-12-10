@@ -92,7 +92,9 @@ class PlannerConfig:
     # 0.3 1.0% / 5.7%. Pooled, 0.7 keeps the truth most often (3.1% vs 3.9%) -> Harrison's 0.7.
     # Dec 8 (lane B, 187 real cap moments / 35 cap-reaching lost games): 0.85 keeps the truth through a cut
     # 97.7% vs 97.1% and leaves it absent 1.57% vs 1.92% of moves -> 0.85 (zero code, replay evidence only).
-    tracker_keep_top: float = 0.85
+    # Dec 9 (P2): pure top-K (1.0) on prior + 0.5 * path weight; 121 arena cap games truth absent
+    # 5.00% -> 2.53% with tracker_cap 300k + weight_mode 1; AB 180+2 vs v17 13-10-1 (kernel only).
+    tracker_keep_top: float = 1.0
     # Parked worlds (tracker/cpp, v16): the cap's discards survive in a side tier and rejoin S
     # when they catch up and S has room; 0 = off. Value = parked-group cap. Dec 7 autopsy: 4 of
     # v14's 18 losses had S collapsed to 1-3 wrong boards; on those 18 games the true world is
@@ -101,6 +103,24 @@ class PlannerConfig:
     # evidence). Cost: +4 s per game, 14/777 updates past the 1.5 s tracker budget by <= 0.4 s;
     # the catch-up stops at 0.8 of the tracker budget (all of it when S emptied).
     tracker_park: float = 100000
+    # Dec 8 enumeration (P2, tracker/PROGRESS.md "Dec 8"; defaults = v17 behaviour):
+    # tracker_bnb 1 = branch-and-bound expansion (candidates scored by the cap prior
+    # without being built; only the kept ones are built), tracker_park_merge 1 = a
+    # caught-up parked group merges into a full S cut by the prior, tracker_prior_min =
+    # |S| from which the cap prior is fed (v17 5000; the pass costs ~2 ms), tracker_cap =
+    # live set cap (0 = the --cap flag / 100k).
+    tracker_bnb: float = 0
+    tracker_park_merge: float = 0
+    tracker_prior_min: float = 5000
+    tracker_cap: float = 300000
+    # tracker_backlog 1 = parents an expansion never reached (time) are parked at that
+    # observation and re-advanced first (StrangeFish2 backlog) instead of dropped.
+    # tracker_weight_mode 1 = each world carries a path log-weight (uniform-random
+    # opponent: -log #moves of the parent per opponent move, logsumexp over merged
+    # paths); the cap ranks by prior + tracker_weight_lambda * weight.
+    tracker_backlog: float = 0
+    tracker_weight_mode: float = 1
+    tracker_weight_lambda: float = 0.5
     # Dec 7 residual-fit terms (boardeval/evaluator.py comments). All neutral in 60+1 A/B (vision
     # 5-6-1, pawn 6-6, seen_key x4 11-12-1, queen x2 6-5-1) -> kept off / at 1.0; 0/1 = off/fitted.
     vision_term: float = 0.0      # +7 cp per square of vision difference
