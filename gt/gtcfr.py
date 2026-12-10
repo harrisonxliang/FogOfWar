@@ -8,7 +8,7 @@ import numpy as np
 
 STATS = ('nodes', 'sets', 'expanded_sets', 'iters', 'leaf_evals', 'sims', 'max_ply', 'leaf_search_nodes',
          'illegal_root', 'deepest_set', 'skipped', 'sf_calls', 'sf_fallback', 'sf_ok', 'opp_sets', 'opp_sets_merged',
-         'mm_iters', 'gadget_mode', 'unsafe_boards')
+         'mm_iters', 'gadget_mode', 'unsafe_boards', 'reused', 'reused_roots')
 _lib = None
 
 
@@ -30,7 +30,8 @@ def _get():
 def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2_000_000, leaf_depth=1,
           flags=15, explore=0.25, full_plies=0, perfect=False, seed=0, min_iters=50, leaf_nodes=0, hist_level=True,
           leaf='kernel', sf_depth=1, sf_scale=300.0, cfr_share=0.2, final_frac=0.0, last_iterate=False,
-          threads=False, diag_extra=None, explore_mode=0, opp_sets=False, keep=False, gadget=False, alt=None, v_prev=0.0):
+          threads=False, diag_extra=None, explore_mode=0, opp_sets=False, keep=False, gadget=False, alt=None, v_prev=0.0,
+          reuse=None):
     """boards: FowBoards with us (side) to move; weights: chance weight per board; moves: root
     moves. root_fixed: {uci: value} for moves whose value is fixed (e.g. repetition draws).
     Returns dict: sigma, q (average strategies), qbr (their best response), leaf (initial
@@ -49,11 +50,16 @@ def gtcfr(boards, weights, side, moves, root_fixed=None, seconds=2.0, node_cap=2
             fields[11 * i + j] = f[j]
     w = (ctypes.c_double * n)(*[float(x) for x in weights])
     fixed = (ctypes.c_double * m)(*[float((root_fixed or {}).get(mv.uci(), np.nan)) for mv in moves])
-    params = (ctypes.c_double * 23)(seconds, node_cap, leaf_depth, flags, explore, full_plies, int(perfect), seed,
+    params = (ctypes.c_double * 24)(seconds, node_cap, leaf_depth, flags, explore, full_plies, int(perfect), seed,
                                     min_iters, leaf_nodes, int(hist_level), 1 if leaf == 'sf' else 0, sf_depth,
                                     sf_scale, cfr_share, final_frac, int(last_iterate), int(threads),
                                     float(diag_extra or 0.0), int(explore_mode),
-                                    int(opp_sets), int(keep), int(gadget))      # gadget 2 = Maxmargin throughout
+                                    int(opp_sets), int(keep), int(gadget),      # gadget 2 = Maxmargin throughout
+                                    1 if reuse is not None else 0)
+    if reuse is not None:                     # old-tree node per board (-1 = fresh), from carry()
+        ru = np.asarray(reuse, np.int64)
+        lib.ft_gtcfr_set_reuse.argtypes = [ctypes.POINTER(ctypes.c_longlong), ctypes.c_longlong]
+        lib.ft_gtcfr_set_reuse(ru.ctypes.data_as(ctypes.POINTER(ctypes.c_longlong)), len(ru))
     if gadget:
         a = np.full(len(boards), np.nan) if alt is None else np.asarray(alt, np.float64)
         lib.ft_gtcfr_set_alt.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.c_longlong, ctypes.c_double]
@@ -110,14 +116,15 @@ def carry(move_index, cap=400_000):
         lib.ft_gtcfr_carry.restype = ctypes.c_longlong
         lib.ft_gtcfr_carry.argtypes = [ctypes.c_longlong, ctypes.c_longlong, ctypes.POINTER(ctypes.c_longlong),
                                        ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_ulonglong),
-                                       ctypes.POINTER(ctypes.c_double)]
+                                       ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_longlong)]
         lib._carry_ready = True
     root = np.empty(cap, np.int64); mass = np.empty(cap, np.float64); fields = np.empty((cap, 11), np.uint64)
-    val = np.empty(cap, np.float64)
+    val = np.empty(cap, np.float64); node = np.empty(cap, np.int64)
     n = lib.ft_gtcfr_carry(int(move_index), cap, root.ctypes.data_as(ctypes.POINTER(ctypes.c_longlong)),
                            mass.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
                            fields.ctypes.data_as(ctypes.POINTER(ctypes.c_ulonglong)),
-                           val.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+                           val.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                           node.ctypes.data_as(ctypes.POINTER(ctypes.c_longlong)))
     if n < 0:
         return None
-    return root[:n].copy(), mass[:n].copy(), fields[:n].copy(), val[:n].copy()
+    return root[:n].copy(), mass[:n].copy(), fields[:n].copy(), val[:n].copy(), node[:n].copy()

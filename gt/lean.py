@@ -297,7 +297,7 @@ LAST_GTCFR = None
 
 
 def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, explore, seed, top=8, n_boards=64, diverse=False,
-                 rng=None, q=1.0, leaf='kernel', sched=None, gadget=False, alt=None, v_prev=0.0):
+                 rng=None, q=1.0, leaf='kernel', sched=None, gadget=False, alt=None, v_prev=0.0, reuse=None):
     """Obscuro-style decision (gt/gtcfr.py): a growing game tree over the boards, our moves
     shared across boards we cannot tell apart, theirs chosen knowing the board, solved by
     predictive CFR+. Each root move is worth its subgame's value against their best
@@ -315,7 +315,7 @@ def choose_gtcfr(roots, weights, me, legal, repeat_draws, seconds, leaf_depth, e
         cand = [m for m in cand if m.uci() in keep]
     if gadget:                                # Stage C: the given boards and prior, as they are
         n_boards = 0
-        sched = dict(sched or {}, gadget=int(gadget), alt=alt, v_prev=v_prev)
+        sched = dict(sched or {}, gadget=int(gadget), alt=alt, v_prev=v_prev, reuse=reuse)
     if n_boards and n_boards < len(roots):
         rng = rng or np.random.default_rng(seed)
         if diverse:
@@ -405,12 +405,14 @@ def carry_state(move, side):
     got = carry(ucis.index(move.uci()))
     if got is None or not len(got[1]):
         return None
-    _, mass, fields, val = got
+    _, mass, fields, val, node = got
     out = {}
-    for f, m, v in zip(fields, mass, val):
+    for f, m, v, nd in zip(fields, mass, val, node):
         k = f[:9].tobytes()                   # pieces, colours, castling (turn / ep ignored)
-        e = out.setdefault(k, [f, 0.0, 0.0, 0.0])
+        e = out.setdefault(k, [f, 0.0, 0.0, 0.0, -1, -1.0])
         e[1] += float(m)
+        if nd >= 0 and float(m) > e[5]:        # old-tree node to reuse: the most probable one
+            e[4], e[5] = int(nd), float(m)
         if not np.isnan(v):                    # mass-weighted old-tree value (Stage C alternate value)
             e[2] += (float(m) + 1e-12) * float(v); e[3] += float(m) + 1e-12
     CARRY_VPREV[0] = float(r['q'].get(move.uci(), 0.0))
@@ -431,34 +433,38 @@ def gadget_roots(roots, ws, carried, tracker, side, obs, min_boards=256, max_car
     keep = []
     if carried:
         keys = {row[:9].tobytes() for row in tracker.dump_fields()} if tracker.exact else None
-        for k, (f, m, vm, mm) in carried.items():
+        for k, (f, m, vm, mm, nd, _) in carried.items():
             if keys is not None and k not in keys:
                 continue
             b = board_from_fields(f); b.turn = side
             if keys is None and observation(b, side) != obs:
                 continue
-            keep.append((b, m, vm / mm if mm > 0 else float('nan')))
+            keep.append((b, m, vm / mm if mm > 0 else float('nan'), nd))
         keep.sort(key=lambda t: -t[1])
         keep = keep[:max_carried]
-    out_b, mass, alt, seen = [], [], [], set()
-    for b, m, a in keep:
+    out_b, mass, alt, nodes, seen = [], [], [], [], set()
+    for b, m, a, nd in keep:
         if b.board_fen() in seen:
             continue
-        seen.add(b.board_fen()); out_b.append(b); mass.append(m); alt.append(a)
+        seen.add(b.board_fen()); out_b.append(b); mass.append(m); alt.append(a); nodes.append(nd)
     for i in np.argsort(-np.asarray(ws, float), kind='stable'):
         if len(out_b) >= min_boards and keep:
             break
         b = roots[int(i)]
         if b.board_fen() in seen:
             continue
-        seen.add(b.board_fen()); out_b.append(b); mass.append(0.0); alt.append(float('nan'))
+        seen.add(b.board_fen()); out_b.append(b); mass.append(0.0); alt.append(float('nan')); nodes.append(-1)
     mass = np.asarray(mass, float); n = len(out_b)
     if mass.sum() > 0:
         prior = 0.5 * mass / mass.sum() + 0.5 / n
     else:
         prior = np.full(n, 1.0 / n)
     v_prev = CARRY_VPREV[0] if keep else 0.0
+    GADGET_REUSE[0] = nodes if keep else None
     return out_b, list(prior), alt, v_prev, {'carried': len(keep), 'gadget_boards': n}
+
+
+GADGET_REUSE = [None]      # old-tree node per gadget root (tree reuse), set by gadget_roots
 
 
 def apply_carry(roots, ws, carried, tracker, side, obs, mix):
@@ -533,6 +539,7 @@ def main():
                     help='Stage B: weight the root by the last tree (chance x their equilibrium reply '
                          'probabilities); the value is the share left to the usual weights (-1 = off)')
     ap.add_argument('--gt-opp-sets', action='store_true', help='gtcfr Stage A: opponent information sets')
+    ap.add_argument('--gt-reuse', action='store_true', help='gtcfr: start from the old subtree of each carried board (with --gt-gadget)')
     ap.add_argument('--gt-gadget', action='store_true',
                     help='gtcfr Stage C: root = carried boards (+ top-up), Resolve/Maxmargin gadget, play the top move')
     ap.add_argument('--gt-diverse', action='store_true',
@@ -636,7 +643,8 @@ def main():
                                            top=0 if args.gt_explore_rule == 'obscuro' else args.gt_top,
                                            n_boards=args.gt_boards, diverse=args.gt_diverse, rng=rng, q=args.risk,
                                            leaf=args.gt_leaf, sched=sched or None,
-                                           gadget=args.gt_gadget and galt is not None, alt=galt, v_prev=gvprev)
+                                           gadget=args.gt_gadget and galt is not None, alt=galt, v_prev=gvprev,
+                                           reuse=GADGET_REUSE[0] if args.gt_reuse else None)
             table = dict(sorted(table.items(), key=lambda kv: -kv[1][0])[:8])
             deep = {'gtcfr': st, 'gt_secs': round(secs, 2)}
         elif args.solver == 'gtcfr':

@@ -1112,6 +1112,7 @@ static GCarry g_carry;
 // Stage C inputs for the next ft_gtcfr call: alternate value per board (NaN = new board:
 // max(best leaf of its moves, v_prev), i.e. Obscuro's min{eval, v*} from the opponent's side)
 static std::vector<double> g_alt;
+static std::vector<long long> g_reuse;
 static double g_alt_vprev = 0.0;
 
 
@@ -1331,7 +1332,15 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         S.off = 0;
         G.uQ.assign(A, 0.0); G.uM.assign(A, 0.0); G.uS.assign(A, 0.0); G.uSig.assign(A, 1.0 / A);
         S.expanded = true;
-        for (int h : roots) G.expand_hist(h);
+        // tree reuse: root b takes over old node g_reuse[b] of the kept tree (-1 = fresh)
+        const bool reuse = params[23] != 0 && g_carry.G && (long long)g_reuse.size() == n_boards &&
+                           g_carry.G->us == G.us && g_carry.G->opp_sets == G.opp_sets && !G.perfect;
+        for (long long b = 0; b < n_boards; b++) {
+            const int o = reuse ? (int)g_reuse[b] : -1;
+            if (o >= 0 && o < (int)g_carry.G->nodes.size() && g_carry.G->nodes[o].type == G_US) {
+                G.reused += G.adopt(*g_carry.G, roots[b], o); G.reused_roots++;
+            } else G.expand_hist(roots[b]);
+        }
     }
     if (params[22] != 0) {          // Stage C gadget
         G.gadget = true;
@@ -1517,6 +1526,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
         stats[14] = (long long)G.tsets.size(); stats[15] = multi;
     }
     if (out_extra) diag(nullptr, out_extra + mn + 2 * n_moves, out_extra + mn + 3 * n_moves);
+    stats[19] = G.reused; stats[20] = G.reused_roots;
     if (G.gadget) {
         stats[16] = G.mm_iters; stats[17] = G.gmode;
         long long unsafe = 0;
@@ -1537,7 +1547,7 @@ FT_API int ft_gtcfr(const unsigned long long* fields, const double* weights, lon
 // Writes up to `cap` entries: root index, mass (summing to 1 over legal boards), the board
 // after the reply (11 fields). Returns the count (-1: no kept tree).
 FT_API long long ft_gtcfr_carry(long long move_idx, long long cap, long long* out_root, double* out_mass,
-                                unsigned long long* out_fields, double* out_val) {
+                                unsigned long long* out_fields, double* out_val, long long* out_node) {
     if (!g_carry.G) return -1;
     GTCFR& G = *g_carry.G;
     double tot = 0;
@@ -1553,19 +1563,20 @@ FT_API long long ft_gtcfr_carry(long long move_idx, long long cap, long long* ou
         const int k = g.first + (int)move_idx;
         const GNode& c = G.nodes[k];
         if (c.set == -2 || tot <= 0 || c.type != G_THEM) continue;    // illegal here, or the game ended
-        auto put = [&](const World& w, double m, double v) {
+        auto put = [&](const World& w, double m, double v, long long node) {
             if (n >= cap) return;
-            out_root[n] = (long long)b; out_mass[n] = m; to_fields(w, out_fields + 11 * n); out_val[n] = v; n++;
+            out_root[n] = (long long)b; out_mass[n] = m; to_fields(w, out_fields + 11 * n); out_val[n] = v;
+            out_node[n] = node; n++;
         };
         if (c.expanded) {
             for (int j = 0; j < c.n; j++) {
                 const GNode& d = G.nodes[c.first + j];
-                put(d.w, g.chance / tot * g_carry.ta[c.set + j], d.v);
+                put(d.w, g.chance / tot * g_carry.ta[c.set + j], d.v, d.type == G_US ? (long long)(c.first + j) : -1);
             }
         } else {
             rs.clear();
             gen_moves(c.w, ~0ULL, ~0ULL, rs);
-            for (const Move& r : rs) { World x = c.w; push(x, r); put(x, g.chance / tot / rs.size(), std::nan("")); }
+            for (const Move& r : rs) { World x = c.w; push(x, r); put(x, g.chance / tot / rs.size(), std::nan(""), -1); }
         }
     }
     return n;
@@ -1574,6 +1585,7 @@ FT_API void ft_gtcfr_free() { g_carry.G.reset(); }
 FT_API void ft_gtcfr_set_alt(const double* alt, long long n, double v_prev) {
     g_alt.assign(alt, alt + n); g_alt_vprev = v_prev;
 }
+FT_API void ft_gtcfr_set_reuse(const long long* old_nodes, long long n) { g_reuse.assign(old_nodes, old_nodes + n); }
 
 // Stockfish leaf evaluator process (gtcfr leaf_mode 1). Returns 1 when the engine answered.
 FT_API int ft_sf_start(const char* path, int hash_mb) { return g_sf.start(path, hash_mb) ? 1 : 0; }

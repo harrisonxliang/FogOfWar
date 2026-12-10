@@ -104,6 +104,7 @@ struct GTCFR {
     bool gadget = false, force_mm = false;   // force_mm: Maxmargin throughout (diagnostic)
     int n_roots = 0, gmode = 0;
     long long mm_iters = 0;
+    long long reused = 0, reused_roots = 0;   // tree reuse: nodes copied, roots that took over an old node
     std::vector<double> galt, gw, rQ, rM, rEnt, mQ, mM, mSig;
     void gadget_init(int n) {
         n_roots = n; gw.assign(n, 0.0);
@@ -402,6 +403,113 @@ struct GTCFR {
         n.ts = ts;
         n.first = first; n.n = (int)R; n.expanded = 1;
         for (int h : joined) expand_hist(h);
+    }
+
+    // ---- tree reuse (Obscuro KLUSS carry-over) ----
+    // Root history h (already added, set 0) takes over old node `o` of tree O (one of our nodes
+    // after our played move and their reply): if o was expanded with all of this root's moves,
+    // its subtree is copied with regrets and strategies, and the information sets are re-keyed
+    // under the new indices (so new growth joins them); else h is expanded fresh. Returns the
+    // number of nodes copied.
+    long long adopt(const GTCFR& O, int h, int o) {
+        const GNode& og = O.nodes[o];
+        const GSet& S0 = sets[0];
+        if (!og.expanded || og.set < 0 || O.sets[og.set].acts.empty()) { expand_hist(h); return 0; }
+        const GSet& OS = O.sets[og.set];
+        std::vector<int> jm(S0.acts.size(), -1);
+        for (size_t a = 0; a < S0.acts.size(); a++)
+            for (size_t j = 0; j < OS.acts.size(); j++)
+                if (same_move(S0.acts[a], OS.acts[j])) { jm[a] = (int)j; break; }
+        for (int j : jm) if (j < 0) { expand_hist(h); return 0; }
+        const double ch = nodes[h].chance;
+        std::vector<std::pair<int, int>> q;       // (old, new), BFS: parents before children
+        const int first = (int)nodes.size();
+        for (size_t a = 0; a < S0.acts.size(); a++) {
+            const int oc = og.first + jm[a];
+            int k = add_node(O.nodes[oc].w, h, O.nodes[oc].type, ch);
+            if (!std::isnan(root_fixed[a]) && O.nodes[oc].type != G_TERM) { nodes[k].type = G_TERM; nodes[k].leaf = root_fixed[a]; continue; }
+            q.push_back({oc, k});
+        }
+        nodes[h].first = first; nodes[h].n = (int)S0.acts.size(); nodes[h].expanded = 1;
+        long long copied = 0;
+        const int them = us == WHITE ? BLACK : WHITE;
+        for (size_t qi = 0; qi < q.size(); qi++) {
+            const int o2 = q[qi].first, n2 = q[qi].second;
+            const GNode& on = O.nodes[o2];
+            copied++;
+            { GNode& nn = nodes[n2]; nn.leaf = on.leaf; nn.type = on.type; nn.set = on.set == -2 ? -2 : -1; }
+            if (on.type == G_US) {                       // our history below the root: its set, re-keyed
+                const int k = nodes[n2].parent, ph = nodes[k].parent;
+                GObsKey key;
+                key.parent = nodes[ph].set; key.action = k - nodes[ph].first;
+                g_obs(nodes[k].w, us, key.o);
+                g_obs(nodes[n2].w, us, key.o + 8);
+                auto it = set_index.find(key);
+                int s2;
+                if (it == set_index.end()) {
+                    s2 = (int)sets.size();
+                    sets.emplace_back();
+                    GSet& NS = sets[s2];
+                    NS.parent = key.parent; NS.action = key.action; NS.depth = sets[key.parent].depth + 1;
+                    set_index.emplace(key, s2);
+                    if (on.set >= 0) {
+                        const GSet& OS2 = O.sets[on.set];
+                        NS.too_big = OS2.too_big;
+                        if (OS2.expanded) {
+                            NS.acts = OS2.acts; NS.off = (int)uQ.size(); NS.expanded = true;
+                            const size_t A = OS2.acts.size();
+                            uQ.insert(uQ.end(), O.uQ.begin() + OS2.off, O.uQ.begin() + OS2.off + A);
+                            uM.insert(uM.end(), O.uM.begin() + OS2.off, O.uM.begin() + OS2.off + A);
+                            uS.insert(uS.end(), O.uS.begin() + OS2.off, O.uS.begin() + OS2.off + A);
+                            uSig.insert(uSig.end(), O.uSig.begin() + OS2.off, O.uSig.begin() + OS2.off + A);
+                        }
+                    }
+                } else s2 = it->second;
+                nodes[n2].set = s2;
+                sets[s2].hists.push_back(n2);
+                if (on.expanded && !sets[s2].expanded) continue;          // (cannot happen: set came from the same old set)
+            } else if (on.type == G_THEM && on.expanded) {   // their decision: its regret block (shared per opponent set)
+                const int R = on.n;
+                int ts = -1;
+                if (opp_sets) {
+                    const int ph = nodes[n2].parent;
+                    GObsKey tk;
+                    if (nodes[ph].parent < 0) { tk.parent = -(ph + 1); tk.action = -1; }
+                    else { const int kp = nodes[ph].parent; tk.parent = nodes[kp].ts; tk.action = ph - nodes[kp].first; }
+                    g_obs(nodes[ph].w, them, tk.o);
+                    g_obs(nodes[n2].w, them, tk.o + 8);
+                    auto it = tset_index.find(tk);
+                    if (it == tset_index.end()) { ts = (int)tsets.size(); tsets.emplace_back(); tset_index.emplace(tk, ts); }
+                    else ts = it->second;
+                }
+                int off;
+                if (ts >= 0 && tsets[ts].off >= 0 && (int)tsets[ts].acts.size() == R) off = tsets[ts].off;
+                else {
+                    off = (int)tQ.size();
+                    tQ.insert(tQ.end(), O.tQ.begin() + on.set, O.tQ.begin() + on.set + R);
+                    tM.insert(tM.end(), O.tM.begin() + on.set, O.tM.begin() + on.set + R);
+                    tS.insert(tS.end(), O.tS.begin() + on.set, O.tS.begin() + on.set + R);
+                    tSig.insert(tSig.end(), O.tSig.begin() + on.set, O.tSig.begin() + on.set + R);
+                    if (ts >= 0 && tsets[ts].off < 0) {
+                        tsets[ts].off = off;
+                        if (on.ts >= 0) tsets[ts].acts = O.tsets[on.ts].acts;
+                        else { tsets[ts].acts.clear(); for (int j = 0; j < R; j++) tsets[ts].acts.push_back(Move{-1, -1, -1}); }
+                    }
+                }
+                nodes[n2].set = off; nodes[n2].ts = ts;
+                if (ts >= 0) tsets[ts].nodes.push_back(n2);
+            }
+            if (on.expanded) {
+                const int f2 = (int)nodes.size();
+                for (int j = 0; j < on.n; j++) {
+                    const int oc = on.first + j;
+                    int c = add_node(O.nodes[oc].w, n2, O.nodes[oc].type, ch);
+                    q.push_back({oc, c});
+                }
+                nodes[n2].first = f2; nodes[n2].n = on.n; nodes[n2].expanded = 1;
+            }
+        }
+        return copied;
     }
 
     // ---- strategies ----

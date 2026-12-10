@@ -57,6 +57,8 @@ def bot_argv(name: str):
                 argv += ['--gt-sched', 'obscuro']
             elif p == 'X':                                   # Obscuro exploring rule, all root moves
                 argv += ['--gt-explore-rule', 'obscuro']
+            elif p == 'O':                                   # Obscuro subgame: opponent infosets, carried root, gadget, tree reuse
+                argv += ['--gt-opp-sets', '--gt-gadget', '--gt-reuse']
             elif p.startswith('B') and p[1:].isdigit():     # boards in the gtcfr tree
                 argv += ['--gt-boards', p[1:]]
             elif p.startswith('k') and p[1:].isdigit():     # belief-guided tracker cap: share kept by score (%)
