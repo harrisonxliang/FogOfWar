@@ -1,4 +1,4 @@
-"""Fig. 4: blunder rate on the 1,074-position v11 benchmark, each variant's paired difference vs the
+"""Fig. 3: blunder rate on the 1,074-position v11 benchmark, each variant's paired difference vs the
 v11 planner under fog (bootstrap 95% CI). Numbers from reports/v11_diag/pimc_sf_rules.py on
 pimc_sf.jsonl + pimc_sf_part2.jsonl (sweep_* arms for the v11 planner rows)."""
 import matplotlib; matplotlib.use('Agg')
@@ -43,4 +43,4 @@ ax.set_xlabel('change in blunder rate vs v11 planner under fog (percentage point
 ax.tick_params(axis='x', labelsize=7, colors=INK2); ax.tick_params(axis='y', length=0)
 for sp in ('top', 'right', 'left'): ax.spines[sp].set_visible(False)
 ax.spines['bottom'].set_color('#cccccc')
-fig.tight_layout(); fig.savefig(f'{R}/figures/fig4_rq3.png'); print('ok')
+fig.tight_layout(); fig.savefig(f'{R}/figures/fig3_blunders.png'); print('ok')

@@ -1,4 +1,4 @@
-"""Fig. 3: arena score per version with Wilson 95% CIs (data: reports/arena/our_games_2026-12-12.json)."""
+"""Fig. 2: arena score per version with Wilson 95% CIs (data: reports/arena/our_games_2026-12-12.json)."""
 import json, math
 from collections import defaultdict
 import matplotlib; matplotlib.use('Agg')
@@ -40,4 +40,4 @@ for sp in ('top', 'right'): ax.spines[sp].set_visible(False)
 for sp in ('left', 'bottom'): ax.spines[sp].set_color('#cccccc')
 ax.plot([], [], 'o', mfc=BLUE, mec=BLUE, label='>= 100 games'); ax.plot([], [], 'o', mfc='white', mec=GRAY, mew=1.5, label='< 100 games')
 ax.legend(fontsize=7, frameon=False, loc='lower right')
-fig.tight_layout(); fig.savefig(f'{R}/figures/fig3_arena.png'); print('ok')
+fig.tight_layout(); fig.savefig(f'{R}/figures/fig2_arena.png'); print('ok')

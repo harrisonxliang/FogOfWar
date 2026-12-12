@@ -80,7 +80,9 @@ Each move passes through six stages (Figure 1): the **tracker** builds the set S
 - It predicts the contents of every unseen square from our observation history. *Capture marks* record where we lost a piece.
 - At play time it scores boards in the tracker's set. Deployed as int8 ONNX: under 1 MB, ~0.2 s per batch on 2 CPUs.
 
-**Result as a model: much better than the baselines.** On 4,938 test games from five teams never seen in training:
+**Result as a model: much better than the baselines.** On 4,938 test games from five teams never seen in training (Table 1):
+
+**Table 1.** Belief model quality on held-out teams (95% CIs in brackets).
 
 | Model | Bits per hidden square (ELBO) | True-board log-lik. (bits/sq) | Accuracy |
 |---|---|---|---|
@@ -114,8 +116,10 @@ Calibration error (ECE of one-step marginals, by piece class) was at most 0.005 
 
 From Dec 2 to Dec 8 we followed a loop: find the losses → diagnose a mistake type → add a term that penalises it → A/B → ship or reject. Each step was reasonable. The loop as a whole did not move our arena score (Figure 2).
 
-![Figure 2](figures/fig3_arena.png)
+![Figure 2](figures/fig2_arena.png)
 *Figure 2. Raw arena score per version with Wilson 95% CIs (filled: ≥ 100 games). Scores are not adjusted for opponent strength, and the field got stronger over time.*
+
+**Table 2.** Mistake types we patched (Dec 2-8) and the verdicts.
 
 | Mistake observed | Patch | Verdict |
 |---|---|---|
@@ -162,7 +166,7 @@ On top of it we added **GT-CFR** (growing-tree counterfactual regret minimisatio
 
 **Result.** In local games against a fixed pool of our earlier bots (v8, v11, v14 and a v14 variant), the final configuration scored **20.5/26 at the arena time control (0.79, 95% CI ≈ [0.60, 0.90])**. Against v14 alone it scored 10/16 across the last three sets, which is suggestive but not conclusive. These are local games against our own bots; this bot was never submitted to the arena.
 
-**Table 2.** Lean and GT-CFR game sets, in the order we ran them. Score vs the pool v8, v11, v14, v14N (v14 with a naive opponent model), ± 1 SE (games). Each row adds to the one above unless noted.
+**Table 3.** Lean and GT-CFR game sets, in the order we ran them. Score vs the pool v8, v11, v14, v14N (v14 with a naive opponent model), ± 1 SE (games). Each row adds to the one above unless noted.
 
 | Configuration | Clock | Score vs pool |
 |---|---|---|
@@ -193,7 +197,7 @@ Here is the chain of evidence, one claim at a time.
 
 **(4) The information was available; the decision rule did not use it.** On the 1,074-position v11 benchmark:
 
-![Figure 3](figures/fig4_rq3.png)
+![Figure 3](figures/fig3_blunders.png)
 *Figure 3. Blunder rate on the 1,074-position v11 benchmark (right) and paired difference from the v11 planner under fog (95% bootstrap CI).*
 
 Rows R1-R4 come from an experiment whose four predictions we wrote down and committed before running it (`reports/EXPERIMENT_PLAN.md`). Every legal move was scored on each of the same 48 belief-weighted boards that v11 saw, and on the true board, by Stockfish 19 at 16k nodes. The decision rules were then applied offline.
@@ -255,7 +259,7 @@ Three of the four pre-registered predictions held: R2 at 7-9% and better than v1
 ### Figures and tables to produce
 
 - **Fig. 1:** done: `reports/figures/fig1_pipeline.png`.
-- Belief calibration figure dropped for space (unreadable at column width); ECE stated in text. `reports/figures/fig2_calibration.png` kept if wanted.
+- Belief calibration figure dropped for space (unreadable at column width); ECE stated in text. `reports/figures/belief_calibration.png` kept if wanted.
 - **Fig. 2 (was 3):** arena score by version with Wilson CIs, showing the plateau after Dec 2 (data: `reports/arena/our_games_2026-12-12.json`).
-- **Fig. 3 (was 4):** done: `reports/figures/fig4_rq3.png` (forest plot of the Section 6 table).
-- **Table 2:** done (Section 5.6; scores recomputed from per-game files in `reports/games*/`).
+- **Fig. 3 (was 4):** done: `reports/figures/fig3_blunders.png` (forest plot of the Section 6 table).
+- **Table 3 (game sets):** done (Section 5.6; scores recomputed from per-game files in `reports/games*/`).
