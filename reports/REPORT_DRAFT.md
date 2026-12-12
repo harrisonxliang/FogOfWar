@@ -7,7 +7,7 @@
 
 Our bot had three parts. A tracker kept the set of boards consistent with everything we had seen. A diffusion model estimated how likely each of those boards was. A planner sampled boards, searched each one with a chess engine, and averaged the results, an approach known as Perfect Information Monte Carlo (PIMC).
 
-The tracker and the belief model both ended up working well, but the bot as a whole did not. Our arena score jumped with our first few versions and then stayed flat through 15 more. We finished at Elo 1577, 40th of 54 student teams. Most of this report is about why. Our best explanation, supported by an experiment in Section 4, is that the planner combined values across boards in a way that wasted the information the first two parts provided. We spent a week patching individual mistakes on top of that planner, which could not fix the underlying problem, and only rebuilt the decision rule at the end.
+The tracker and the belief model both ended up working well, but the bot as a whole did not. Our arena score jumped with our first few versions and then stayed flat through 15 more. We finished at Elo 1577, 46th of 65 teams on the leaderboard. Most of this report is about why. Our best explanation, supported by an experiment in Section 4, is that the planner combined values across boards in a way that wasted the information the first two parts provided. We spent a week patching individual mistakes on top of that planner, which could not fix the underlying problem, and only rebuilt the decision rule at the end.
 
 ## 2. Approach and course connections
 
