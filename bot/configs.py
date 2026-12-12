@@ -127,6 +127,9 @@ class PlannerConfig:
     verify_depth: int = 5
     verify_min: int = 12
     verify_mult: float = 1.75
+    verify_depth_low: int = 3      # used for the rest of the boards when the first one
+                                   # shows verify_depth cannot fit the minimum in time
+    verify_exact_small: float = 1.0  # minimum boards = min(verify_min, distinct boards)
     # Handcrafted endgame terms (king activity/proximity, rook activity; 7f78924).
     # Shipped only in arena v9 (0-8 vs v8's 9-5 without them), never validated;
     # Stockfish owns endgame technique in the planner now. 0 = off (Python + C++).

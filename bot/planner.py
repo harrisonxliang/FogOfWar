@@ -323,11 +323,16 @@ def verify_finalists(worlds, log_weights, final_rank, incumbent, bp, penalties,
         p = None
     draws = rng.choice(len(worlds), int(cfg.verify_draws), p=p)
     uniq, cnt = np.unique(draws, return_counts=True)
+    need = int(cfg.verify_min)
+    if getattr(cfg, 'verify_exact_small', 0.0) > 0:
+        need = min(need, len(uniq))
+    depth = int(cfg.verify_depth)
     rows, wts = [], []
     for oi in np.argsort(-cnt, kind='stable'):
         if now() >= vdeadline:
             break
         board = worlds[int(uniq[oi])]
+        t_row = now()
         row = []
         for mv in fin:
             if now() >= vdeadline:
@@ -336,25 +341,30 @@ def verify_finalists(worlds, log_weights, final_rank, incumbent, bp, penalties,
             if board.is_pseudo_legal(mv):
                 x2 = board.copy(stack=False)
                 x2.push(mv)
-                row.append(float(np.clip(searcher(x2, side, int(cfg.verify_depth)), -3000.0, 3000.0)))
+                row.append(float(np.clip(searcher(x2, side, depth), -3000.0, 3000.0)))
             else:
                 row.append(np.nan)
         if row is None:
             break
         rows.append(row)
         wts.append(float(cnt[oi]))
+        if len(rows) == 1 and depth > int(getattr(cfg, 'verify_depth_low', depth)):
+            per_board = max(1e-3, now() - t_row)
+            if (vdeadline - now()) / per_board < need - 1:
+                depth = int(cfg.verify_depth_low)
     if not rows:
         return None
     M = np.asarray(rows, dtype=np.float64)
     ok = ~np.isnan(M).any(axis=1)
-    if ok.sum() < int(cfg.verify_min):
+    if ok.sum() < need:
         return None
     w = np.asarray(wts)[ok]
     w /= w.sum()
     means = w @ M[ok] - np.array([penalties.get(mv, 0.0) for mv in fin])
     best = fin[int(np.argmax(means))].uci()
     return {'move': best, 'boards': int(ok.sum()), 'finalists': [mv.uci() for mv in fin],
-            'means': [round(float(x)) for x in means], 'changed': best != incumbent}
+            'means': [round(float(x)) for x in means], 'changed': best != incumbent,
+            'depth': depth, 'distinct': int(len(uniq))}
 
 
 def wp_scale_for(base, ply):
