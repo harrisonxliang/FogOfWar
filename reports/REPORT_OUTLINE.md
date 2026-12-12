@@ -12,7 +12,7 @@ Every number below is a pointer to where it lives in the repo. Recheck each one 
 
 ## 0. Abstract (≈0.25 p)
 - What we built: a PIMC-style planner over a belief-weighted set of consistent boards, with a diffusion belief model, a C++ tracker and search kernel, and Stockfish leaves. Late in the project, a lean bot with Obscuro-style GT-CFR.
-- Result: final arena rating ___ and rank ___. Best arena version v14: 39-31-1 over 71 games, performance ~1663.
+- Result (leaderboard snapshot Dec 11; competition ends Dec 11 23:59): Elo 1574, rank 45/65 overall and 43/59 student teams (student median 1673). Career record 575-22-895 over 1492 games. Active arena version 19: 120-4-148 (44.9%) over 272 games. Rating range over the last 200 games: 1520-1592. Refresh these after the deadline. Best arena version v14: 39-31-1 over 71 games, performance ~1663.
 - Main finding: at matched opponents, v14 makes avoidable losing moves 3-4x as often as every other group (6.0 vs 1.8-3.0 per 100 moves). Priced in game points, these mistakes account for about the whole score gap to top teams.
 
 ## 1. Team and contributions (≈0.3 p). Required by the grading policy.
@@ -60,6 +60,7 @@ Group by pipeline stage, not by date. Use one master table (Table 1) plus short 
 
 ### 4.4 Choice and risk: the long tail of penalties (mostly failed, and this is the instructive part)
 - Kept: capture-risk penalty (7-3-2, 8-4), opening book, draw steering, terminal value 2500 (15-9).
+- **Packaging bug (from teammates' v18 note on origin/main):** arena v15-v17 shipped the old Nov 23 'planes' belief model instead of the capmark model. That silently disabled the tracker prior and belief-guided world selection, so v15-v17 arena results do not measure what we thought they measured. This is a failure cause in its own right; put it in Section 5.
 - Rejected: win-probability aggregation (3-13, with mechanism), security penalty (0.485 over 133), v15 risk pass, v16 safety filter, v17 finalist verification (no replay gain).
 - **Why they failed** (`reports/v15/why_risk.py`, `reports/v17/true_board_check.py`): on real mistakes the deep search rates the losing move ~800 cp above the safe one, consistently across 8 sampled boards (std ~90 cp). A 50-100 cp penalty cannot overturn that. Forced-win boards (≥ 50,000 cp) appear for the losing move in 27% of these cases.
 
@@ -84,7 +85,8 @@ Argue in order, one claim per paragraph, each with its measurement:
 4. **Mechanism: PIMC over-optimism, not fog.** Sampled boards are too alike and the deep search is confidently wrong. Our wrapper rates the losing move at ~-20 cp vs -144 cp for plain SF on the same boards. Forced-win boards dominate the mean.
 5. **The tracker dropped the true board** in 13-16% of decisions, which doubled the error rate there. This also confounds our earlier belief-vs-truth analyses.
 6. **Uniform opponent model:** real players play an available hidden check 16% of the time vs 5% under uniform, so the bot underrates hidden checks 2-9x.
-7. **Methodology:** 12-16-game A/Bs (SE ≈ 0.125) cannot resolve < 10% effects. Replays are wall-clock noisy (41% of moves change between identical runs). A selection effect fooled us once: "70% of mistakes flipped" was regression to the mean. So many ship/reject decisions were coin flips, and we spent the budget on knobs instead of on one principled method.
+7. **Release engineering:** v15-v17 ran the wrong belief model (packaging bug). The bot fails open, so this was only visible in the private stderr.
+8. **Methodology:** 12-16-game A/Bs (SE ≈ 0.125) cannot resolve < 10% effects. Replays are wall-clock noisy (41% of moves change between identical runs). A selection effect fooled us once: "70% of mistakes flipped" was regression to the mean. So many ship/reject decisions were coin flips, and we spent the budget on knobs instead of on one principled method.
 - **Figure 3:** mistake rate per 100 moves, us vs teams by rating band (matched opponents). **Figure 4:** score gap decomposition (bar chart).
 
 ## 6. Lessons and what we would do differently (≈0.4 p)
@@ -112,7 +114,8 @@ Argue in order, one claim per paragraph, each with its measurement:
 5. **Arena confidence intervals.** Wilson intervals on each version's arena score and an opponent-adjusted perf CI. Needs only the API data you already have. ~30 min.
 
 ## Open items to fill in
-- Final arena Elo and rank at the deadline, and which version was active.
+- Final Elo/rank after the deadline (snapshot above is from Dec 11).
+- Which build arena version 19 is: origin/main documents up to arena v18 (= internal v19). Possibly Christine's 'Enumeration v18 candidate' (003598f)? Ask the team.
 - Whether any lean/GT-CFR build was uploaded.
 - BC policy result.
 - Time controls of games6 and games13 (600+5?). Confirm before comparing them with games15.
