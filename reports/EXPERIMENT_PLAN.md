@@ -107,3 +107,33 @@ Same 667 positions, v14 decision rule, one component replaced per arm:
 Risks:
 - Deterministic budgets make the bot play differently from the arena build. Mitigation: calibrate budgets to the median arena think time, and report the P-POS blunder rate of the wall-clock build alongside.
 - P-POS judges single decisions, not game trajectories. The P-GAME confirmation covers that gap for RQ5 only.
+
+
+---
+
+## Pre-registered: RQ3 aggregation arm (written Dec 12, before running)
+
+Existing results on the 1,074 v11 positions (`reports/v11_diag`, Stockfish judge, paired CIs vs v11 offline):
+- v11 planner 10.7% piece blunders (regret >= 300 cp).
+- Truth guaranteed present: 10.6% (-0.2 [-1.8, +1.4]).
+- Truth weight >= 25%: 12.0% (+1.2 [-0.7, +3.1]).
+- Perfect information (v11 given only the true board): 3.9% (-6.8 [-8.8, -4.8]).
+- 48-board mean using the kernel at depth 3: 11.7% (+1.0 [-0.9, +3.0]). The kernel is weak, so this cannot separate the wrapper from averaging.
+
+Missing arm (`pimc_sf.py`):
+- The same 48 belief-weighted boards as `calib_v11.py` (v11 weighting, EPS 0.3, same seeds), plus the true board.
+- Every legal move scored on every board by plain Stockfish 19 at 16k nodes (the bot's depth-5 budget).
+- Immediate king capture = +-100000.
+- Decision rules applied offline to that matrix:
+  - R1: weighted mean, king capture +-100000 (v11-style aggregation).
+  - R2: weighted mean, every value clipped to +-3000.
+  - R3: R2 with 25% weight moved onto the true board.
+  - R4: true board only (plain SF).
+
+Predictions:
+- P1: R2 lands between perfect info and v11: 7-9% piece blunders, CI vs v11 excluding 0. Reading: our value wrapper costs ~2-3 pts; averaging under fog costs the rest.
+- P2: R1 is worse than R2 by >= 1 pt (forced-win boards dominate the mean).
+- P3: R3 beats R2 by >= 2 pts. In the v11 planner the same 25% weight did nothing, so belief is used well only by a sound rule.
+- P4: R4 is 2-4%, close to v11 given the true board (3.9%).
+
+If R2 is about 10-11% (P1 fails), the wrapper is not at fault: averaging over boards (PIMC) is itself the limit, and the report says so.
