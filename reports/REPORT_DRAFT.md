@@ -1,7 +1,7 @@
 # Seeing Through the Fog Is Not Enough: What We Learned Building a Fog-of-War Chess Bot
 
 **Team "baby there's no plane":** Harrison Liang, David Coll, Christine Onianwa
-6.7980 Fall 2026, final project report (draft v0; numbers marked **[RQ3]** are filled in when the running experiment ends)
+6.7980 Fall 2026, final project report (draft v1)
 
 ---
 
@@ -16,7 +16,7 @@ The first two stages worked:
 - The tracker never excluded the true board once a sound fallback was added (0 failures in 1.19M decisions).
 - The belief model reached 0.28 bits per hidden square on teams it had never seen, against 0.85 for a frequency baseline.
 
-The bot itself plateaued. After the first two days, none of our 15 later arena versions measurably improved our score, and we finished at Elo 1574 (43rd of 59 student teams; snapshot Dec 11, refresh after the deadline). This report explains why. On 1,074 real positions, giving our planner the true board cut its blunder rate from 10.7% to 3.9%. Making sure the true board was among the candidate boards, or giving it extra weight, did not help at all. **[RQ3: one sentence on whether plain Stockfish averaging over the same boards does better, i.e. whether the fault is our value wrapper or averaging itself.]** We spent most of our effort patching individual mistakes with penalty terms. These failed for a measurable reason: the search's misjudgement (~800 cp) was an order of magnitude larger than any penalty (50-100 cp). They were also accepted or rejected on self-play matches too small to tell them apart: 3 of 35 were significant. A rebuilt bot based on worst-case risk and equilibrium search (GT-CFR, after Obscuro) beat all our earlier versions in local games. That suggests the decision rule, not the information, was the bottleneck.
+The bot itself plateaued. After the first two days, none of our 15 later arena versions measurably improved our score, and we finished at Elo 1574 (43rd of 59 student teams; snapshot Dec 11, refresh after the deadline). This report explains why. On 1,074 real positions, giving our planner the true board cut its blunder rate from 10.7% to 3.9%. Making sure the true board was among the candidate boards, or giving it extra weight, did not help at all. In a pre-registered follow-up, replacing our value wrapper with plain Stockfish averaged over the same boards helped only slightly (8.9%), and not at all in positions still in play. Yet the same plain average with 25% weight on the true board fell to 4.1%. Our planner's choice layer was discarding information that a plain average would have used. We spent most of our effort patching individual mistakes with penalty terms. These failed for a measurable reason: the search's misjudgement (~800 cp) was an order of magnitude larger than any penalty (50-100 cp). They were also accepted or rejected on self-play matches too small to tell them apart: 3 of 35 were significant. A rebuilt bot based on worst-case risk and equilibrium search (GT-CFR, after Obscuro) beat all our earlier versions in local games. That suggests the decision rule, not the information, was the bottleneck.
 
 ## 1. Team and contributions
 
@@ -107,7 +107,7 @@ Calibration error was at most 0.005 for every class (*Figure 2*). Capture marks 
 
 **Result in the bot: better predictions did not lead to better decisions.**
 - *Temperature (L15).* Flattening the belief (T = 3) maximised the true board's log-likelihood, but the planner then sampled implausible boards. The sharper T = 1 was preferred in play (15-8-1 over 24 games; directionally consistent, not significant).
-- *Decision sensitivity.* The model ranks the real board highly, yet replacing it with alternative weightings, or fixing its calibration, changed decisions by at most 0.6 pts. On the v11 benchmark, moving 25% of the weight onto the true board did not reduce blunders (+1.2 pts [-0.7, +3.1]).
+- *Decision sensitivity.* The model ranks the real board highly, yet replacing it with alternative weightings, or fixing its calibration, changed decisions by at most 0.6 pts. On the v11 benchmark, moving 25% of the weight onto the true board did not reduce v11's blunders (+1.3 pts [-0.6, +3.2]). Under a plain weighted average, the same change cut blunders by more than half (Section 6). So the belief was not the bottleneck *for our planner*, because the planner barely used the weights.
 
 The belief was not the bottleneck.
 
@@ -143,7 +143,7 @@ The decomposition was telling:
 - Only the bot's full value wrapper rated it about equal (-20 cp).
 - On 27% of these mistakes, a sampled board where we could force a king capture (≥ 50,000 cp) dominated the average.
 
-The mistake was being created inside the aggregation, upstream of any penalty. This is the hypothesis RQ3 tests at scale (Section 6).
+The mistake was being created inside the aggregation, upstream of any penalty. Section 6 (claim 4) tests this at scale. Swapping the wrapper for plain Stockfish helps a little, and how the boards are weighted and combined matters much more.
 
 ### 5.5 Opponent modelling and learned values (Harrison, David)
 
@@ -194,16 +194,29 @@ Here is the chain of evidence, one claim at a time.
 | Variant (same positions, paired) | Blunder rate | vs v11 planner |
 |---|---|---|
 | v11 planner under fog | 10.7% | – |
-| …same, another seed | 9.8% | -0.9 [-2.1, +0.3] |
-| …true board guaranteed among candidates | 10.6% | -0.2 [-1.8, +1.4] |
-| …true board given ≥ 25% weight | 12.0% | +1.2 [-0.7, +3.1] |
-| …given only the true board (perfect information) | **3.9%** | **-6.8 [-8.8, -4.8]** |
-| **[RQ3] plain-Stockfish mean over the same 48 boards (R2)** | **[ ]** | **[ ]** |
-| **[RQ3] R2 with king values uncapped (R1)** | **[ ]** | **[ ]** |
-| **[RQ3] R2 + 25% on the true board (R3)** | **[ ]** | **[ ]** |
-| **[RQ3] plain Stockfish on the true board (R4)** | **[ ]** | **[ ]** |
+| …same, another seed | 9.8% | -0.9 [-2.2, +0.4] |
+| …true board guaranteed among candidates | 10.6% | -0.1 [-1.7, +1.5] |
+| …true board given ≥ 25% weight | 12.0% | +1.3 [-0.6, +3.2] |
+| …given only the true board (perfect information) | 3.9% | -6.8 [-8.7, -4.9] |
+| R2: plain-Stockfish weighted mean over the same 48 boards | 8.9% | -1.8 [-3.5, -0.1] |
+| R1: R2 with king-capture values uncapped (±100,000) | 8.8% | -1.9 [-3.5, -0.2] |
+| R3: R2 with 25% weight on the true board | **4.1%** | **-6.6 [-8.3, -4.9]** |
+| R4: plain Stockfish on the true board only | 2.5% | -8.2 [-10.1, -6.3] |
 
-Perfect information removes 83% of the fog blunders, so the planner can play once it knows the board. Yet making the truth *present* or *likelier* removes none of them. **[RQ3 interpretation goes here. If R2 ≪ 10.7%, our value wrapper and its king-capture values were the fault. If R2 ≈ 10.7%, averaging over boards itself is the limit, which is the textbook weakness of PIMC, and only a different decision rule (Section 5.6) can help.]**
+*Rows R1-R4 come from an experiment whose four predictions we wrote down and committed before running it (`reports/EXPERIMENT_PLAN.md`). Every legal move was scored on each of the same 48 belief-weighted boards that v11 saw, and on the true board, by Stockfish 19 at 16k nodes. The decision rules were then applied offline.*
+
+Perfect information cuts the blunder rate by almost two-thirds (10.7% → 3.9%), so the planner can play once it knows the board. Yet making the truth *present* or *likelier* removes none of them. The aggregation experiment shows why:
+
+- **A stronger evaluator helps only a little.** Averaging plain Stockfish instead of our wrapper (R2) saves 1.8 points. In positions still in play (the judge's best move within ±5 pawns, n = 402; we added this check after seeing the data), R2 and v11 are identical: 8.5% vs 8.7%. The evaluator swap only fixes moves in already-decided positions.
+- **King-capture values were not the problem.** Capping them (R2) or not (R1) chooses the same move in 96% of positions (difference -0.1 [-0.9, +0.7]). That contradicts our pre-registered prediction and the earlier 30-mistake diagnosis (Section 5.4).
+- **Weighting is the lever, but our planner ignored it.** Putting 25% weight on the true board cuts a plain average's blunders by 4.8 points [-6.2, -3.5], to within about 2 points of perfect information. The same intervention inside the v11 planner changed nothing (+1.3). The v11 choice layer (shortlisting, a mean/worst-case mix and risk penalties over ~16 boards per round) did not respond to board weights, so it could not turn a better belief into better moves. We did not isolate which of those parts was responsible.
+- **Plain Stockfish on the true board (R4) is essentially perfect.** All of its 2.5% "blunders" occur in decided positions: 0 of 402 positions still in play. That 2.5% is the floor of the metric, not real mistakes.
+
+Three of the four pre-registered predictions held: R2 at 7-9% and better than v11; R3 at least 2 points better than R2; R4 at 2-4%. The fourth, that uncapped king values would hurt, did not.
+
+**Robustness.**
+- *The tracker can collapse onto one wrong board.* In 54 positions (5%), the v11 tracker reported exactly one consistent board, and it was wrong. Some of these boards had impossible material, such as a third knight with all eight pawns, apparently with unseen squares filled from the starting position. Replaying these positions one at a time on an idle machine, 21 collapse the same way (9 games), so this is a real v11 tracker failure. The other 33 were caused by load: each tracker update has a 1.5-second wall-clock budget, so under heavy load its output changes. Dropping these positions leaves every conclusion unchanged (R2 -2.5 [-4.2, -0.9]; R3 -7.0 [-8.6, -5.4]).
+- *Missing cells:* 0.6% of move-board cells could not be scored (invalid boards); each was replaced by that move's mean over the other boards.
 
 **(5) The opponent model was wrong in a way that mattered:** uniform opponent moves under-weight hidden checks 2-9x (Section 5.6).
 
@@ -248,5 +261,5 @@ Perfect information removes 83% of the fog blunders, so the planner can play onc
 - **Fig. 1:** pipeline diagram.
 - **Fig. 2:** belief calibration plus the input ladder (exists: `belief/results/calibration.png`, presentation charts).
 - **Fig. 3:** arena score by version with Wilson CIs, showing the plateau after Dec 2 (data: `reports/arena/our_games_2026-12-12.json`).
-- **Fig. 4:** the Section 6 table as a bar chart (blunder rate by variant with CIs).
+- **Fig. 4:** done: `reports/figures/fig4_rq3.png` (forest plot of the Section 6 table).
 - **Table 2:** lean/GT-CFR game sets.

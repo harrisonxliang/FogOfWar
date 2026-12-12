@@ -72,10 +72,21 @@ def value(board, move, me):
         return None
     if not any(b.legal_moves):   # opponent has no legal chess move: stalemate-like, score 0
         return 0.0
-    eng = engine()
-    eng.configure({'Clear Hash': None})
-    sc = eng.analyse(b, chess.engine.Limit(nodes=NODES))['score'].pov(me)
-    return float(np.clip(sc.score(mate_score=3000), -3000, 3000))
+    global _eng
+    for _ in range(2):   # an engine crash on an odd position: restart once, else NaN
+        try:
+            eng = engine()
+            eng.configure({'Clear Hash': None})
+            sc = eng.analyse(b, chess.engine.Limit(nodes=NODES))['score'].pov(me)
+            return float(np.clip(sc.score(mate_score=3000), -3000, 3000))
+        except (chess.engine.EngineTerminatedError, chess.engine.EngineError):
+            print('engine crash on', b.fen(), file=sys.stderr, flush=True)
+            try:
+                _eng.quit()
+            except Exception:
+                pass
+            _eng = None
+    return None
 
 
 def run_game(args):
@@ -155,6 +166,10 @@ if __name__ == '__main__':
     if len(sys.argv) > 2:
         jobs = jobs[:int(sys.argv[2])]
     out = sys.argv[3] if len(sys.argv) > 3 else 'pimc_sf.jsonl'
+    if len(sys.argv) > 4:   # resume: skip games already complete in an earlier output file
+        done = {json.loads(l)['game'] for l in open(sys.argv[4])}
+        jobs = [j for j in jobs if j[0] not in done]
+        print('resuming,', len(jobs), 'games left', file=sys.stderr, flush=True)
     with Pool(int(sys.argv[1]) if len(sys.argv) > 1 else 14) as pool, open(out, 'w') as fh:
         n = 0
         for rows in pool.imap_unordered(run_game, jobs):

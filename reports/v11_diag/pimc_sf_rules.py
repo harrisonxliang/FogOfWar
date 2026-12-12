@@ -2,7 +2,11 @@
 judge (sfjudge_v11.jsonl), next to the existing v11 arms on the same positions.
 Paired bootstrap CIs (positions resampled) vs 'v11 code offline (x1)'.
 
-    cd reports/v11_diag && ../../.venv/bin/python pimc_sf_rules.py [pimc_sf.jsonl]
+    cd reports/v11_diag && ../../.venv/bin/python pimc_sf_rules.py [pimc_sf.jsonl ...]
+
+The last block ("positions still in play") was added AFTER seeing interim data, not
+pre-registered: it restricts to positions whose judge-best value is within +-500 cp, because
+in decided positions the 300 cp rule counts lost-vs-mated and winning-vs-mating as blunders.
 """
 import json
 import sys
@@ -14,7 +18,7 @@ SJ = {(r['game'], r['ply']): r['SJ'] for r in map(json.loads, open('sfjudge_v11.
 V = {(r['game'], r['ply']): r for r in map(json.loads, open('sweep_v11code.jsonl'))}
 TO = {(r['game'], r['ply']): r for r in map(json.loads, open('sweep_truthonly.jsonl'))}
 OR = {(r['game'], r['ply']): r for r in map(json.loads, open('sweep_oracle.jsonl'))}
-P = {(r['game'], r['ply']): r for r in map(json.loads, open(sys.argv[1] if len(sys.argv) > 1 else 'pimc_sf.jsonl'))}
+P = {(r['game'], r['ply']): r for f in (sys.argv[1:] or ['pimc_sf.jsonl']) for r in map(json.loads, open(f))}
 WIN = 100_000
 
 
@@ -88,8 +92,15 @@ def ci(d):
     return f'{d.mean():+5.1%} [{np.percentile(m, 2.5):+.1%}, {np.percentile(m, 97.5):+.1%}]'
 
 
-for lo, hi, lab in ((16, 40, 'moves 8-20'), (40, 70, 'moves 20-35'), (70, 999, 'moves 35+'), (0, 999, 'all')):
-    ks = [i for i, k in enumerate(K) if lo <= k[1] < hi]
+def best(k):
+    return max(x for x in SJ[k] if x is not None)
+
+
+BLOCKS = [(lambda k, lo=lo, hi=hi: lo <= k[1] < hi, lab) for lo, hi, lab in
+          ((16, 40, 'moves 8-20'), (40, 70, 'moves 20-35'), (70, 999, 'moves 35+'))]
+BLOCKS += [(lambda k: True, 'all'), (lambda k: abs(best(k)) < 500, 'positions still in play (post hoc)')]
+for keep, lab in BLOCKS:
+    ks = [i for i, k in enumerate(K) if keep(k)]
     if not ks:
         continue
     reg = {a: np.array([sreg(K[i], f(K[i])) for i in ks], float) for a, f in ARMS.items()}
@@ -98,7 +109,7 @@ for lo, hi, lab in ((16, 40, 'moves 8-20'), (40, 70, 'moves 20-35'), (70, 999, '
     for a, x in reg.items():
         bl = (x >= 300).astype(float)
         d = bl - base
-        if lab == 'all':
+        if lab == 'all':  # shared resamples, same as ci()
             m = d[B].mean(1)
             c = f'{d.mean():+5.1%} [{np.percentile(m, 2.5):+.1%}, {np.percentile(m, 97.5):+.1%}]'
         else:
