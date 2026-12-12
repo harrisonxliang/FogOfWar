@@ -1,0 +1,57 @@
+[bot] eval: stockfish (Stockfish 19, 1029ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] eval: stockfish (Stockfish 19, 1025ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] eval: stockfish (Stockfish 19, 893ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] eval: stockfish (Stockfish 19, 781ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] eval: stockfish (Stockfish 19, 882ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] eval: stockfish (Stockfish 19, 901ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] eval: stockfish (Stockfish 19, 824ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+1
+7
+17
+29
+40
+44
+57
+61
+79
+98
+110
+123
+123
+139
+139
+155
+155
+172
+202
+224
+241
+248
+260
+270
+295
+304
+322
+338
+369
+389
+398
+401
+420
+430
+454
+464
+472
+476
+489
+497
+505
+514
+518
+544
+562
+583
+602
+615
+640
+667
