@@ -30,7 +30,7 @@
 
 Our bot had three parts. A tracker kept the set of boards consistent with everything we had seen. A diffusion model estimated how likely each of those boards was. A planner sampled boards, searched each one with a chess engine, and averaged the results, an approach known as Perfect Information Monte Carlo (PIMC).
 
-The tracker and the belief model both ended up working well, but the bot as a whole did not. Our arena score jumped with our first few versions and then stayed flat through 15 more. We finished at Elo 1577, 46th of 65 teams on the leaderboard. Most of this report is about why. Our best explanation, supported by an experiment in Section 4, is that the planner combined values across boards in a way that wasted the information the first two parts provided. We spent a week patching individual mistakes on top of that planner, which could not fix the underlying problem, and only rebuilt the decision rule at the end.
+The tracker and the belief model both ended up working well, but the bot as a whole did not. Our arena score jumped with our first few versions and then stayed flat through 15 more. We finished at Elo 1577, 46th of 65 teams on the leaderboard. Most of this report is about why. Our best explanation, supported by an experiment in Section 4, is that the planner combined values across boards in a way that wasted the information the first two parts provided. Patching individual mistakes on top of that planner could not fix the underlying problem, and we only rebuilt the decision rule late.
 
 \section{Approach and course connections}
 
@@ -86,7 +86,7 @@ The only clear improvement in the arena came early (Figure 1). Going from v1 to 
 \caption{Arena score per version, with 95\% Wilson intervals (filled: at least 100 games). Scores are not adjusted for opponent strength, and the field got stronger over time.}
 \end{figure}
 
-For the next stretch of the project we worked in a loop: look at losses, name a type of mistake, add a penalty for it, run a short self-play test, and ship or reject. Table 2 lists what we tried. None of it moved the arena score.
+After that, we worked in a loop: look at losses, name a type of mistake, add a penalty for it, run a short self-play test, and ship or reject. Table 2 lists what we tried. None of it moved the arena score.
 
 \begin{table}[htbp]
 \centering\small
@@ -158,7 +158,7 @@ Our testing process also hid all of this. Of the 35 self-play A/B tests we logge
 
 \section{What we would do differently}
 
-We should have measured the size of a problem before building a fix for it; comparing a 50 cp penalty with an 800 cp error would have saved us a lot of time. We should also have relied on position benchmarks sooner. With 1,000 paired positions, a 2-point difference is visible, while a 16-game match cannot reliably show even a 25-point one. Our belief model was the strongest part of the bot and had the least effect on results, because the planner did not use its weights, so we should have checked earlier that each component actually affected decisions. Treating the opponent's hidden moves as random was a mistake, since real players look for hidden checks. Finally, the equilibrium-search bot we built at the end beat every version we had spent most of the project tuning. Starting from the method the course pointed to, rather than the easiest one, would probably have served us better.
+We should have measured the size of a problem before building a fix for it; comparing a 50 cp penalty with an 800 cp error would have saved us a lot of time. We should also have relied on position benchmarks sooner. With 1,000 paired positions, a 2-point difference is visible, while a 16-game match cannot reliably show even a 25-point one. Our belief model was the strongest part of the bot and had the least effect on results, because the planner did not use its weights, so we should have checked earlier that each component actually affected decisions. Treating the opponent's hidden moves as random was a mistake, since real players look for hidden checks. Finally, the equilibrium-search bot beat every version of the PIMC bot we had tuned. Starting from the method the course pointed to, rather than the easiest one, would probably have served us better.
 
 \section{AI use statement}
 
