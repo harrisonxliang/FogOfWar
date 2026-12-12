@@ -7,13 +7,9 @@
 
 Our bot had three parts. A tracker kept the set of boards consistent with everything we had seen. A diffusion model estimated how likely each of those boards was. A planner sampled boards, searched each one with a chess engine, and averaged the results, an approach known as Perfect Information Monte Carlo (PIMC).
 
-The tracker and the belief model both ended up working well, but the bot as a whole did not. Our arena score jumped in the first two days of submissions and then stayed flat through 15 more versions. We finished at Elo 1577, 40th of 54 student teams. Most of this report is about why. Our best explanation, supported by an experiment in Section 5, is that the planner combined values across boards in a way that wasted the information the first two parts provided. We spent a week patching individual mistakes on top of that planner, which could not fix the underlying problem, and only rebuilt the decision rule at the end.
+The tracker and the belief model both ended up working well, but the bot as a whole did not. Our arena score jumped with our first few versions and then stayed flat through 15 more. We finished at Elo 1577, 40th of 54 student teams. Most of this report is about why. Our best explanation, supported by an experiment in Section 4, is that the planner combined values across boards in a way that wasted the information the first two parts provided. We spent a week patching individual mistakes on top of that planner, which could not fix the underlying problem, and only rebuilt the decision rule at the end.
 
-## 2. Who did what
-
-Christine built the board tracker, first in Python and then in C++, and a later version with larger capacity and faster updates. Harrison built the belief model end to end (data pipeline from arena replays, training, deployment), the likelihood-ordered tracker cap, the comparisons with top teams, and the final rebuilt bot with GT-CFR. David built the PIMC planner with its C++ search kernel and Stockfish evaluator, added the risk terms, shipped every arena version from v2 to v18, and ran most of our self-play tests. All of our arena submissions happened between Dec 1 and Dec 11: 19 versions in 11 days.
-
-## 3. Approach and course connections
+## 2. Approach and course connections
 
 In Fog-of-War chess each player sees only the squares their own pieces can reach, and a game is won by capturing the king. The arena clock is 3 minutes plus 2 seconds per move, which leaves a few seconds per decision.
 
@@ -21,9 +17,9 @@ In the terms of the course (L07), this is a two-player zero-sum game with imperf
 
 Every move went through the same steps. The tracker produced the set of consistent boards and the belief model weighted them. The planner then sampled some of those boards, scored each candidate move on each sampled board, and combined the scores into a single choice. Our risk terms were part of that last step.
 
-## 4. What we tried
+## 3. What we tried
 
-### 4.1 Tracking (Christine)
+### 3.1 Tracking
 
 The tracker starts from the initial position. After every observation it expands each board by every opponent move consistent with what we saw and throws out boards that contradict it. To bound memory, the set was capped at 100,000 boards, and above the cap a random subset was kept.
 
@@ -31,9 +27,9 @@ The cap turned out to be a serious bug that failed silently. Black has to accoun
 
 We fixed this in three steps. First, keeping the boards the belief model rated most likely, instead of a random subset, raised the chance of keeping the true board from 66/26/11% to 96/91/77% for sets of 1.5-4k, 4-10k and 10-20k boards. This was also a large part of why we had scored 36% as black and 70% as white in local games. Second, ordering the tracker's own cap by likelihood cut the rate of losing the true board from 10.4% to 0.8% (as white). Third, a looser per-piece tracker, which over-approximates the set, never lost the true board on any of the 13,751 arena games we downloaded (1.19M decisions).
 
-Keeping the true board did not by itself improve play. On the 1,074-position benchmark described in Section 5, making sure the true board was among the planner's candidates changed the blunder rate by only -0.2 points.
+Keeping the true board did not by itself improve play. On the 1,074-position benchmark described in Section 4, making sure the true board was among the planner's candidates changed the blunder rate by only -0.2 points.
 
-### 4.2 Belief model (Harrison)
+### 3.2 Belief model
 
 The belief model is a small transformer (0.81M parameters) trained as a masked discrete diffusion model on 19,263 arena games from 50 teams. Given our observation history, it predicts what is on each square we cannot see. We also give it "capture marks", the squares where we lost a piece. In the bot it scores the boards in the tracker's set. The deployed int8 model is under 1 MB and scores a batch of boards in about 0.2 s.
 
@@ -48,9 +44,9 @@ As a model it worked well (Table 1). On 4,938 games from five teams it never saw
 | Frequency prior (by ply and square) | 0.848 | – | – |
 | Last seen position | 1.630 | – | – |
 
-Inside the bot, however, better predictions did not lead to better moves. Flattening the distribution (temperature 3) gave the true board the highest likelihood, which is the best-calibrated setting in the sense of L15. But the planner then sampled implausible boards too often, and the sharper temperature 1 won more games (15-8-1, not significant). Other weightings and calibration fixes changed the planner's decisions by at most 0.6 points. Even putting 25% of the weight directly on the true board did not reduce the v11 planner's blunders. Section 5 shows that this was a property of the planner rather than of the belief.
+Inside the bot, however, better predictions did not lead to better moves. Flattening the distribution (temperature 3) gave the true board the highest likelihood, which is the best-calibrated setting in the sense of L15. But the planner then sampled implausible boards too often, and the sharper temperature 1 won more games (15-8-1, not significant). Other weightings and calibration fixes changed the planner's decisions by at most 0.6 points. Even putting 25% of the weight directly on the true board did not reduce the v11 planner's blunders. Section 4 shows that this was a property of the planner rather than of the belief.
 
-### 4.3 Planner and patches (David, Harrison)
+### 3.3 Planner and patches
 
 The planner first used our own C++ alpha-beta search (4.3M nodes/s) and later Stockfish 19 on each board. It also used hand-written "fog terms", such as how exposed our king was to squares we could not see. Each round it sampled about 16 boards, scored a shortlist of moves on each, and picked a move using a mix of the average and the worst case.
 
@@ -59,9 +55,9 @@ The only clear improvement in the arena came early (Figure 1). Going from v1 to 
 ![Figure 1](figures/fig1_arena.png)
 *Figure 1. Arena score per version, with 95% Wilson intervals (filled: at least 100 games). Scores are not adjusted for opponent strength, and the field got stronger over time.*
 
-From Dec 2 to Dec 8 we worked in a loop: look at losses, name a type of mistake, add a penalty for it, run a short self-play test, and ship or reject. Table 2 lists what we tried. None of it moved the arena score.
+For the next stretch of the project we worked in a loop: look at losses, name a type of mistake, add a penalty for it, run a short self-play test, and ship or reject. Table 2 lists what we tried. None of it moved the arena score.
 
-**Table 2.** Mistakes we tried to patch between Dec 2 and Dec 8.
+**Table 2.** Mistakes we tried to patch.
 
 | Mistake | Patch | Result |
 |---|---|---|
@@ -71,15 +67,15 @@ From Dec 2 to Dec 8 we worked in a loop: look at losses, name a type of mistake,
 | Blunders the search noticed too late | Extra safety and verification passes (v15-v17) | No improvement on 667 replayed positions |
 | Averages dominated by boards with a forced king capture | Win-probability scoring; capped king values | Win probability worse (3-13, significant); capping made no difference |
 
-To understand why, we looked closely at 30 confirmed mistakes. The planner rated the losing move about 800 centipawns (cp) better than the safe one, and it did so consistently across boards. Every penalty we added was worth 50-100 cp, so none of them could flip the decision. The source of the 800 cp was surprising. On the true board, the bot's own search saw the losing move as about four pawns worse. Plain Stockfish on the sampled boards still rated it 144 cp worse. Only after our value wrapper and averaging did the two moves look about equal. The error was being created when values were combined across boards, before any penalty applied. Section 5 tests this on a larger scale.
+To understand why, we looked closely at 30 confirmed mistakes. The planner rated the losing move about 800 centipawns (cp) better than the safe one, and it did so consistently across boards. Every penalty we added was worth 50-100 cp, so none of them could flip the decision. The source of the 800 cp was surprising. On the true board, the bot's own search saw the losing move as about four pawns worse. Plain Stockfish on the sampled boards still rated it 144 cp worse. Only after our value wrapper and averaging did the two moves look about equal. The error was being created when values were combined across boards, before any penalty applied. Section 4 tests this on a larger scale.
 
-### 4.4 Opponent modelling (Harrison, David)
+### 3.4 Opponent modelling
 
 None of our opponent-modelling attempts helped. Predicting the opponent's move with the diffusion model went 8-8 in self-play. Recognising the opponent from its opening worked only 11-25% of the time, which was not enough for a per-opponent prior to beat the general one. A model of what the opponent can see went 1-11. We also trained a value network on arena outcomes. It predicted game results well, but when it picked moves directly it blundered on 28-37% of moves, against 9.1% for v14 on the same positions.
 
-### 4.5 Rebuilding the decision rule (Harrison)
+### 3.5 Rebuilding the decision rule
 
-By Dec 8 the evidence pointed at the decision rule, so Harrison stopped patching and built a new "lean" bot around an explicit way of handling risk. It draws 512 boards, half from the belief and half uniformly from the tracker's set, so that boards the model underrates still get considered. It scores every move on every board and ranks moves by their average over the worst 20% of boards (CVaR) rather than by the overall average. On top of this we added GT-CFR, the growing-tree CFR method from Obscuro. It runs regret minimisation over a small game tree that includes the opponent's replies, with Stockfish at the leaves. Two further changes mattered: a candidate list chosen half by value and half by capture safety, and a time budget based on the clock.
+Once the evidence pointed at the decision rule, we stopped patching and built a new "lean" bot around an explicit way of handling risk. It draws 512 boards, half from the belief and half uniformly from the tracker's set, so that boards the model underrates still get considered. It scores every move on every board and ranks moves by their average over the worst 20% of boards (CVaR) rather than by the overall average. On top of this we added GT-CFR, the growing-tree CFR method from Obscuro. It runs regret minimisation over a small game tree that includes the opponent's replies, with Stockfish at the leaves. Two further changes mattered: a candidate list chosen half by value and half by capture safety, and a time budget based on the clock.
 
 Table 3 shows the game sets we ran. The final version scored 20.5/26 (0.79) at the arena time control against a pool of our earlier bots, including 10/16 against v14 over the last three sets. These are small samples against our own bots, and we never submitted this version to the arena, so we treat the result as encouraging rather than proven. Two patterns were consistent even at this scale. GT-CFR beat ranking moves by CVaR alone, and copying more of Obscuro's machinery made the bot worse at our compute budget.
 
@@ -99,7 +95,7 @@ Table 3 shows the game sets we ran. The final version scored 20.5/26 (0.79) at t
 
 This work produced two other findings. First, an earlier equilibrium solver missed the goal we set for it in advance (at most 4% avoidable losses on replay; it reached 5.7%, against 6.8% for v14), so we dropped it. Second, the new bot's remaining losses were mostly king captures, and studying them exposed a flaw in how we modelled the opponent. Our board weights treated the opponent's unseen move as random. In the arena games, players give a hidden check 16% of the time when one is available, compared with 5% if moves were random, so we underestimated hidden checks by 2-9x. Strategy fusion, the textbook weakness of PIMC, was not the cause; it cost about 0.03 win probability on average.
 
-## 5. Why the bot did not do better
+## 4. Why the bot did not do better
 
 More thinking time was not the answer. One top-10 team used about 0.3 s per move, and tripling our planner's time only helped before move 20 (blunders fell 2.6 points in the opening). Seeing too little was not the answer either. Against opponents of similar strength, our moves were exactly as exposed to possible hidden attackers as top teams' moves (25.4% of possible boards for both).
 
@@ -116,11 +112,11 @@ We ran two checks on these numbers. Plain Stockfish on the true board still show
 
 Our testing process also hid all of this. Of the 35 self-play A/B tests we logged, 3 were significant at p < 0.05, close to the 1.75 expected by chance. The build that passed its tests as "v13" went 8-20 in the arena. Re-running the same bot on the same positions changed 41% of its moves, because its search was limited by wall-clock time. Re-testing the positions where the bot had erred made fixes look better than they were: 70% of "fixed" mistakes also changed when the unchanged bot was simply run again. Finally, arena versions v15-v17 shipped an older belief model because of a packaging bug. That turned off the features those versions were meant to test, and because the bot was designed to keep playing when a component failed, the problem only showed up in our private logs.
 
-## 6. What we would do differently
+## 5. What we would do differently
 
-We should have measured the size of a problem before building a fix for it; comparing a 50 cp penalty with an 800 cp error would have saved us a week. We should also have relied on position benchmarks sooner. With 1,000 paired positions, a 2-point difference is visible, while a 16-game match cannot reliably show even a 25-point one. Our belief model was the strongest part of the bot and had the least effect on results, because the planner did not use its weights, so we should have checked earlier that each component actually affected decisions. Treating the opponent's hidden moves as random was a mistake, since real players look for hidden checks. Finally, the equilibrium-search bot built in the last three days beat everything we had tuned for two weeks. Starting from the method the course pointed to, rather than the easiest one, would probably have served us better.
+We should have measured the size of a problem before building a fix for it; comparing a 50 cp penalty with an 800 cp error would have saved us a lot of time. We should also have relied on position benchmarks sooner. With 1,000 paired positions, a 2-point difference is visible, while a 16-game match cannot reliably show even a 25-point one. Our belief model was the strongest part of the bot and had the least effect on results, because the planner did not use its weights, so we should have checked earlier that each component actually affected decisions. Treating the opponent's hidden moves as random was a mistake, since real players look for hidden checks. Finally, the equilibrium-search bot we built at the end beat every version we had spent most of the project tuning. Starting from the method the course pointed to, rather than the easiest one, would probably have served us better.
 
-## 7. AI use statement
+## 6. AI use statement
 
 *[Each member should edit their own part.]*
 
@@ -129,3 +125,7 @@ Almost all of the code in our repository was written with Claude Code, Anthropic
 The assistant also proposed and ran many of the diagnostic analyses, and we chose which ones to follow up. Some early conclusions reached with its help turned out to be wrong, and this report gives the corrected versions. For example, an early grading method based on our own search kernel was biased toward our planner, and a result that "70% of mistakes were fixed" was mostly noise. The literature summaries in our research notes were written with AI help, and we checked the papers we cite against the originals. This report was drafted with AI from our notes and results and then revised by us.
 
 *[Each member: list the design decisions that were yours. Harrison: the diffusion formulation, judging bots by games against varied opponents, stopping PIMC tuning in favour of a new method, no king-specific rules. David: … Christine: …]*
+
+## 7. Contributions
+
+Christine built the board tracker, first in Python and then in C++, and a later version with larger capacity and faster updates. Harrison built the belief model end to end (data pipeline from arena replays, training, deployment), the likelihood-ordered tracker cap, the comparisons with top teams, and the final rebuilt bot with GT-CFR. David built the PIMC planner with its C++ search kernel and Stockfish evaluator, added the risk terms, shipped every arena version from v2 to v18, and ran most of our self-play tests.
