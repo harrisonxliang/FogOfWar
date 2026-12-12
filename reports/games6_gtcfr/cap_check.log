@@ -1,0 +1,12 @@
+23 games; decisions per rule: 1151
+   moves   uniform   prior75   (real board in the tracker set)
+    1-10       95%      100%
+   11-20       60%       86%
+   21-30       54%       78%
+   31-40       71%       81%
+   41-60       88%       93%
+     61+      100%      100%
+   11-30       57%       82%
+     all       75%       89%
+games where the real board was ever lost: uniform 15/23, prior75 9/23
+moves 11-30, prior75 - uniform: +25.4%  95% CI (games resampled) [+8.9%, +41.3%]

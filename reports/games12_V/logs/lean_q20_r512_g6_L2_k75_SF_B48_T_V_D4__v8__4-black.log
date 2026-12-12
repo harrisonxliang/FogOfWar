@@ -1,0 +1,24 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] ply move=g8f6 rounds=4 cpp=1 clock=600.0 worlds=20 tracker=0.00s S_after=20 scored=20 risk_floor=0.000 allowed=20/20
+[bot] ply move=b8c6 rounds=4 cpp=1 clock=602.0 worlds=275 tracker=0.00s S_after=275 scored=275 risk_floor=0.000 allowed=22/22
+[bot] ply move=e7e5 rounds=3 cpp=1 clock=603.9 worlds=1536 tracker=0.00s S_after=1638 scored=1536 risk_floor=0.000 allowed=24/24
+[bot] ply move=e5e4 rounds=2 cpp=1 clock=605.9 worlds=883 tracker=0.00s S_after=883 scored=883 risk_floor=0.000 allowed=30/30
+[bot] ply move=d7d5 rounds=2 cpp=1 clock=607.9 worlds=108 tracker=0.00s S_after=108 scored=108 risk_floor=0.000 allowed=30/30
+[bot] ply move=f8d6 rounds=4 cpp=1 clock=609.9 worlds=227 tracker=0.00s S_after=227 scored=227 risk_floor=0.000 allowed=37/37
+[bot] ply move=e8g8 rounds=3 cpp=1 clock=572.4 worlds=67 tracker=0.00s S_after=67 scored=67 risk_floor=0.000 allowed=42/42
+[bot] ply move=c8e6 rounds=4 cpp=1 clock=537.6 worlds=510 tracker=0.00s S_after=510 scored=510 risk_floor=0.000 allowed=37/37
+[bot] ply move=d8d7 rounds=3 cpp=1 clock=505.0 worlds=187 tracker=0.00s S_after=187 scored=187 risk_floor=0.000 allowed=40/40
+[bot] ply move=e6h3 rounds=4 cpp=1 clock=474.4 worlds=101 tracker=0.00s S_after=101 scored=101 risk_floor=0.000 allowed=41/41
+[bot] ply move=d7h3 rounds=5 cpp=1 clock=445.6 worlds=32 tracker=0.00s S_after=32 scored=32 risk_floor=0.000 allowed=42/42
+[bot] ply move=d6f4 rounds=6 cpp=1 clock=417.6 worlds=5 tracker=0.00s S_after=5 scored=5 risk_floor=0.000 allowed=35/35
+[bot] ply move=a7a5 rounds=5 cpp=1 clock=390.7 worlds=5 tracker=0.00s S_after=5 scored=5 risk_floor=0.000 allowed=29/29
+[bot] ply move=f8b8 rounds=4 cpp=1 clock=366.8 worlds=66 tracker=0.00s S_after=66 scored=66 risk_floor=0.000 allowed=30/30
+[bot] ply move=b7b5 rounds=4 cpp=1 clock=344.9 worlds=457 tracker=0.00s S_after=457 scored=457 risk_floor=0.000 allowed=26/26
+[bot] ply move=c6e7 rounds=4 cpp=1 clock=324.1 worlds=1536 tracker=0.00s S_after=2240 scored=1536 risk_floor=0.000 allowed=27/27
+[bot] ply move=e7f5 rounds=4 cpp=1 clock=304.6 worlds=1536 tracker=0.01s S_after=6481 scored=1536 risk_floor=0.000 allowed=27/27
+[bot] ply move=b5b4 rounds=4 cpp=1 clock=285.9 worlds=1536 tracker=0.01s S_after=5458 scored=1536 risk_floor=0.000 allowed=29/29
+[bot] ply move=b4a3 rounds=4 cpp=1 clock=268.7 worlds=765 tracker=0.00s S_after=765 scored=765 risk_floor=0.000 allowed=30/30
+[bot] ply move=b8b4 rounds=4 cpp=1 clock=252.8 worlds=251 tracker=0.00s S_after=251 scored=251 risk_floor=0.000 allowed=31/31
+[bot] ply move=b4c4 rounds=3 cpp=1 clock=237.7 worlds=251 tracker=0.00s S_after=251 scored=251 risk_floor=0.000 allowed=34/34
+[bot] ply move=f5h6 rounds=3 cpp=1 clock=223.9 worlds=251 tracker=0.00s S_after=251 scored=251 risk_floor=0.000 allowed=32/32

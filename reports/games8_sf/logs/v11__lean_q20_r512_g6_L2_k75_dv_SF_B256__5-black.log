@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/home/mrpotato/classes/6.7980/FogOfWar/gt/lean.py", line 518, in <module>
+    main()
+  File "/home/mrpotato/classes/6.7980/FogOfWar/gt/lean.py", line 511, in main
+    print('move ' + move.uci(), flush=True)
+BrokenPipeError: [Errno 32] Broken pipe
+Exception ignored in: <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>
+BrokenPipeError: [Errno 32] Broken pipe

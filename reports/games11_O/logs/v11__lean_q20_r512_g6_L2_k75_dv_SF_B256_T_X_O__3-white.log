@@ -1,0 +1,6 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] eval: stockfish (Stockfish 19, 573ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] ply move=g1f3 rounds=7 cpp=1 clock=600.0 worlds=1 tracker=0.00s S_after=1 scored=0 risk_floor=0.000 allowed=20/20 sf calls=77 hits=0 fb=0 484ms nps=855k x0.75 
+[bot] ply move=e2e3 rounds=3 cpp=1 clock=604.3 worlds=18 tracker=0.00s S_after=18 scored=18 risk_floor=0.000 allowed=22/22 sf calls=614 hits=1 fb=0 2224ms nps=464k x0.41 breadth=18w/1ms
+[bot] ply move=c2c4 rounds=2 cpp=1 clock=606.3 worlds=197 tracker=0.00s S_after=197 scored=197 risk_floor=0.000 allowed=28/28 sf calls=599 hits=0 fb=0 2162ms nps=424k x0.37 breadth=197w/9ms

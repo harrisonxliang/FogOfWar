@@ -1,0 +1,56 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] ply move=g8f6 rounds=4 cpp=1 clock=600.0 worlds=20 tracker=0.00s S_after=20 scored=20 risk_floor=0.000 allowed=20/20
+[bot] ply move=b8c6 rounds=4 cpp=1 clock=602.0 worlds=275 tracker=0.00s S_after=275 scored=275 risk_floor=0.000 allowed=22/22
+[bot] ply move=d7d5 rounds=3 cpp=1 clock=603.9 worlds=154 tracker=0.00s S_after=154 scored=154 risk_floor=0.000 allowed=24/24
+[bot] ply move=c8f5 rounds=2 cpp=1 clock=605.9 worlds=1392 tracker=0.00s S_after=1392 scored=1392 risk_floor=0.000 allowed=30/30
+[bot] ply move=f5g4 rounds=4 cpp=1 clock=607.8 worlds=2 tracker=0.00s S_after=2 scored=2 risk_floor=0.000 allowed=37/37
+[bot] ply move=g4h5 rounds=6 cpp=1 clock=609.6 worlds=3 tracker=0.00s S_after=3 scored=3 risk_floor=0.000 allowed=33/33
+[bot] ply move=h5f3 rounds=4 cpp=1 clock=551.5 worlds=52 tracker=0.00s S_after=52 scored=52 risk_floor=0.000 allowed=29/29
+[bot] ply move=d8b8 rounds=4 cpp=1 clock=517.9 worlds=114 tracker=0.00s S_after=114 scored=114 risk_floor=0.000 allowed=28/28
+[bot] ply move=a7a6 rounds=4 cpp=1 clock=486.0 worlds=1536 tracker=0.00s S_after=1677 scored=1536 risk_floor=0.000 allowed=25/25
+[bot] ply move=h7h6 rounds=4 cpp=1 clock=456.5 worlds=1536 tracker=0.02s S_after=14957 scored=1536 risk_floor=0.000 allowed=27/27
+[bot] ply move=e7e6 rounds=4 cpp=1 clock=428.4 worlds=1536 tracker=0.34s S_after=99834 scored=1536 risk_floor=0.000 allowed=28/28
+[bot] ply move=f8d6 rounds=3 cpp=1 clock=402.4 worlds=1536 tracker=0.08s S_after=46573 scored=1536 risk_floor=0.000 allowed=33/33
+[bot] ply move=e8f8 rounds=3 cpp=1 clock=378.2 worlds=1536 tracker=0.08s S_after=39535 scored=1536 risk_floor=0.000 allowed=39/39
+[bot] ply move=e6e5 rounds=3 cpp=1 clock=355.5 worlds=1536 tracker=0.93s S_after=100000 scored=1536 risk_floor=0.000 allowed=37/37
+[bot] ply move=a6b5 rounds=4 cpp=1 clock=334.3 worlds=1536 tracker=0.09s S_after=68836 scored=1536 risk_floor=0.000 allowed=35/35
+[bot] ply move=a8a1 rounds=5 cpp=1 clock=313.9 worlds=1536 tracker=0.01s S_after=12122 scored=1536 risk_floor=0.000 allowed=39/39
+[bot] ply move=e5e4 rounds=4 cpp=1 clock=295.1 worlds=1536 tracker=0.00s S_after=2425 scored=1536 risk_floor=0.000 allowed=33/33
+[bot] ply move=e4f3 rounds=4 cpp=1 clock=277.6 worlds=170 tracker=0.00s S_after=170 scored=170 risk_floor=0.000 allowed=30/30
+[bot] ply move=b7c6 rounds=4 cpp=1 clock=261.1 worlds=22 tracker=0.00s S_after=22 scored=22 risk_floor=0.000 allowed=30/30
+[bot] ply move=b8e8 rounds=4 cpp=1 clock=245.6 worlds=221 tracker=0.00s S_after=221 scored=221 risk_floor=0.000 allowed=35/35
+[bot] ply move=f6e4 rounds=4 cpp=1 clock=231.0 worlds=1536 tracker=0.00s S_after=2146 scored=1536 risk_floor=0.000 allowed=31/31
+[bot] ply move=e4g5 rounds=4 cpp=1 clock=217.3 worlds=1201 tracker=0.00s S_after=1201 scored=1201 risk_floor=0.000 allowed=32/32
+[bot] ply move=h8g8 rounds=4 cpp=1 clock=203.9 worlds=1536 tracker=0.00s S_after=2552 scored=1536 risk_floor=0.000 allowed=31/31
+[bot] ply move=g5e6 rounds=4 cpp=1 clock=192.2 worlds=1536 tracker=0.02s S_after=14102 scored=1536 risk_floor=0.000 allowed=29/29
+[bot] ply move=f7f6 rounds=4 cpp=1 clock=180.8 worlds=1536 tracker=0.20s S_after=71032 scored=1536 risk_floor=0.000 allowed=26/26
+[bot] ply move=g7g6 rounds=4 cpp=1 clock=170.4 worlds=1536 tracker=1.24s S_after=100000 scored=1536 risk_floor=0.000 allowed=29/29
+[bot] ply move=g6g5 rounds=3 cpp=1 clock=160.4 worlds=1536 tracker=1.64s S_after=100000 scored=1536 risk_floor=0.000 allowed=29/29
+[bot] ply move=d5e4 rounds=3 cpp=1 clock=151.3 worlds=1536 tracker=0.09s S_after=71993 scored=1536 risk_floor=0.000 allowed=32/32
+[bot] ply move=g8g7 rounds=3 cpp=1 clock=142.9 worlds=1536 tracker=0.00s S_after=4052 scored=1536 risk_floor=0.000 allowed=31/31
+[bot] ply move=d6g3 rounds=3 cpp=1 clock=134.9 worlds=1536 tracker=0.05s S_after=54276 scored=1536 risk_floor=0.000 allowed=33/33
+[bot] ply move=h6h5 rounds=2 cpp=1 clock=127.5 worlds=1536 tracker=0.02s S_after=5958 scored=1536 risk_floor=0.000 allowed=26/26
+[bot] ply move=h5h4 rounds=2 cpp=1 clock=120.5 worlds=1536 tracker=0.00s S_after=3146 scored=1536 risk_floor=0.000 allowed=25/26
+[bot] ply move=e6f4 rounds=2 cpp=1 clock=113.9 worlds=1536 tracker=0.01s S_after=4651 scored=1536 risk_floor=0.000 allowed=26/27
+[bot] ply move=g5f4 rounds=4 cpp=1 clock=107.7 worlds=26 tracker=0.00s S_after=26 scored=26 risk_floor=0.000 allowed=26/26
+[bot] ply move=f6e5 rounds=4 cpp=1 clock=101.9 worlds=256 tracker=0.00s S_after=256 scored=256 risk_floor=0.000 allowed=30/30
+[bot] ply move=g7e7 rounds=3 cpp=1 clock=96.4 worlds=28 tracker=0.00s S_after=28 scored=28 risk_floor=0.000 allowed=28/28
+[bot] ply move=e8f7 rounds=3 cpp=1 clock=91.4 worlds=623 tracker=0.00s S_after=623 scored=623 risk_floor=0.000 allowed=20/20
+[bot] ply move=f7e8 rounds=4 cpp=1 clock=86.7 worlds=1536 tracker=0.00s S_after=3677 scored=1536 risk_floor=0.000 allowed=23/23
+[bot] ply move=e8f7 rounds=4 cpp=1 clock=82.2 worlds=1536 tracker=0.04s S_after=23600 scored=1536 risk_floor=0.000 allowed=20/20
+[bot] ply move=e7e5 rounds=4 cpp=1 clock=77.8 worlds=1536 tracker=0.00s S_after=3422 scored=1536 risk_floor=0.000 allowed=22/22
+[bot] ply move=e5e3 rounds=3 cpp=1 clock=73.8 worlds=1536 tracker=0.00s S_after=2599 scored=1536 risk_floor=0.000 allowed=33/33
+[bot] ply move=f8e7 rounds=4 cpp=1 clock=70.2 worlds=1536 tracker=0.01s S_after=9017 scored=1536 risk_floor=0.003 allowed=33/35
+[bot] ply move=f7f6 rounds=3 cpp=1 clock=66.6 worlds=1536 tracker=0.06s S_after=19005 scored=1536 risk_floor=0.000 allowed=32/35
+[bot] ply move=f6g7 rounds=3 cpp=1 clock=63.5 worlds=1536 tracker=0.09s S_after=31059 scored=1536 risk_floor=0.000 allowed=33/36
+[bot] ply move=e3e1 rounds=3 cpp=1 clock=60.5 worlds=1536 tracker=0.04s S_after=17390 scored=1536 risk_floor=0.000 allowed=37/40
+[bot] ply move=g7g3 rounds=4 cpp=1 clock=57.7 worlds=276 tracker=0.00s S_after=276 scored=276 risk_floor=0.000 allowed=33/39
+Traceback (most recent call last):
+  File "/home/mrpotato/classes/6.7980/FogOfWar-wt/d75f2ba/bot/entry.py", line 206, in <module>
+    main()
+  File "/home/mrpotato/classes/6.7980/FogOfWar-wt/d75f2ba/bot/entry.py", line 178, in main
+    print('move ' + uci, flush=True)
+BrokenPipeError: [Errno 32] Broken pipe
+Exception ignored in: <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>
+BrokenPipeError: [Errno 32] Broken pipe

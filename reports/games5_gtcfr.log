@@ -1,0 +1,9 @@
+30 games to play
+[1/30] lean_q100_r512_g6_L2 vs baseline: 1-0 (King capturable, 26 plies, 78s)
+[2/30] baseline vs lean_q100_r512_g6_L2: 0-1 (King capturable, 21 plies, 62s)
+[3/30] lean_q100_r512_g6_L2 vs v14: 0-1 (King capturable, 35 plies, 214s)
+[4/30] random vs lean_q100_r512_g6_L2: 0-1 (King capturable, 31 plies, 92s)
+[5/30] lean_q100_r512_g6_L2 vs random: 1-0 (King capturable, 66 plies, 243s)
+[6/30] lean_q100_r512_g6_L2 vs v14N: 1-0 (King capturable, 80 plies, 510s)
+[7/30] v11 vs lean_q100_r512_g6_L2: 1-0 (King capturable, 46 plies, 303s)
+[8/30] v14 vs lean_q100_r512_g6_L2: 1-0 (King capturable, 52 plies, 391s)

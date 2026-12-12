@@ -1,0 +1,18 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] eval: stockfish (Stockfish 19, 477ms start, nodes (4000, 16000, 32000, 64000), threads 2, fog x1)
+[bot] ply move=e7e6 rounds=3 cpp=1 clock=600.0 worlds=20 tracker=0.00s S_after=20 scored=20 risk_floor=0.000 allowed=20/20 sf calls=658 hits=0 fb=0 2352ms nps=803k x0.70 breadth=20w/1ms
+[bot] ply move=c7c5 rounds=2 cpp=1 clock=602.0 worlds=16 tracker=0.00s S_after=16 scored=16 risk_floor=0.000 allowed=30/30 sf calls=627 hits=1 fb=0 2299ms nps=479k x0.42 breadth=16w/1ms
+[bot] ply move=c5d4 rounds=2 cpp=1 clock=604.0 worlds=14 tracker=0.00s S_after=14 scored=14 risk_floor=0.000 allowed=30/30 sf calls=622 hits=1 fb=0 2221ms nps=570k x0.50 breadth=14w/5ms
+[bot] ply move=d4c3 rounds=2 cpp=1 clock=606.0 worlds=17 tracker=0.00s S_after=17 scored=17 risk_floor=0.000 allowed=33/33 sf calls=574 hits=0 fb=0 2114ms nps=498k x0.44 breadth=17w/10ms
+[bot] ply move=b8c6 rounds=2 cpp=1 clock=607.9 worlds=23 tracker=0.00s S_after=23 scored=23 risk_floor=0.000 allowed=31/31 sf calls=592 hits=0 fb=0 2112ms nps=775k x0.68 breadth=23w/7ms
+[bot] ply move=d7d5 rounds=3 cpp=1 clock=609.9 worlds=471 tracker=0.00s S_after=471 scored=471 risk_floor=0.000 allowed=36/36 sf calls=1550 hits=0 fb=0 5594ms nps=320k x0.28 breadth=471w/150ms
+[bot] ply move=e6d5 rounds=3 cpp=1 clock=607.4 worlds=23 tracker=0.00s S_after=23 scored=23 risk_floor=0.000 allowed=40/40 sf calls=1587 hits=1 fb=0 5767ms nps=871k x0.76 breadth=23w/30ms
+Traceback (most recent call last):
+  File "/home/mrpotato/classes/6.7980/FogOfWar-wt/a4e7981/bot/entry.py", line 304, in <module>
+    main()
+  File "/home/mrpotato/classes/6.7980/FogOfWar-wt/a4e7981/bot/entry.py", line 272, in main
+    print('move ' + uci, flush=True)
+BrokenPipeError: [Errno 32] Broken pipe
+Exception ignored in: <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>
+BrokenPipeError: [Errno 32] Broken pipe

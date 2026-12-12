@@ -1,0 +1,33 @@
+[bot] tracker: compiled
+[bot] belief weighting: ON
+[bot] ply move=g8f6 rounds=4 cpp=1 clock=600.0 worlds=20 tracker=0.00s S_after=20 scored=20 risk_floor=0.000 allowed=20/20
+[bot] ply move=b8c6 rounds=4 cpp=1 clock=602.0 worlds=275 tracker=0.00s S_after=275 scored=275 risk_floor=0.000 allowed=22/22
+[bot] ply move=d7d5 rounds=3 cpp=1 clock=604.0 worlds=154 tracker=0.00s S_after=154 scored=154 risk_floor=0.000 allowed=24/24
+[bot] ply move=c8f5 rounds=2 cpp=1 clock=605.9 worlds=1392 tracker=0.00s S_after=1392 scored=1392 risk_floor=0.000 allowed=30/30
+[bot] ply move=g7g6 rounds=1 cpp=1 clock=607.9 worlds=1536 tracker=0.01s S_after=7209 scored=1536 risk_floor=0.000 allowed=37/37
+[bot] ply move=f8g7 rounds=4 cpp=1 clock=609.8 worlds=1536 tracker=0.10s S_after=37608 scored=1536 risk_floor=0.000 allowed=37/37
+[bot] ply move=a8b8 rounds=4 cpp=1 clock=572.5 worlds=1536 tracker=0.66s S_after=100000 scored=1536 risk_floor=0.000 allowed=40/40
+[bot] ply move=h7h5 rounds=4 cpp=1 clock=537.6 worlds=1536 tracker=1.69s S_after=100000 scored=1536 risk_floor=0.000 allowed=38/38
+[bot] ply move=a7a6 rounds=4 cpp=1 clock=504.8 worlds=1536 tracker=0.05s S_after=11825 scored=1536 risk_floor=0.000 allowed=37/37
+[bot] ply move=e8f8 rounds=3 cpp=1 clock=474.1 worlds=1536 tracker=0.22s S_after=100000 scored=1536 risk_floor=0.000 allowed=37/37
+[bot] ply move=c6b4 rounds=3 cpp=1 clock=445.4 worlds=1536 tracker=1.68s S_after=100000 scored=1536 risk_floor=0.000 allowed=36/36
+[bot] ply move=h8g8 rounds=4 cpp=1 clock=418.6 worlds=1536 tracker=0.08s S_after=37151 scored=1536 risk_floor=0.000 allowed=31/33
+[bot] ply move=d8c8 rounds=4 cpp=1 clock=392.8 worlds=1536 tracker=1.03s S_after=100000 scored=1536 risk_floor=0.000 allowed=28/30
+[bot] ply move=c8d7 rounds=4 cpp=1 clock=369.0 worlds=1536 tracker=1.91s S_after=100000 scored=1536 risk_floor=0.000 allowed=26/28
+[bot] ply move=d7c6 rounds=4 cpp=1 clock=346.8 worlds=1536 tracker=2.06s S_after=100000 scored=1536 risk_floor=0.000 allowed=31/33
+[bot] ply move=c6d6 rounds=4 cpp=1 clock=325.3 worlds=1536 tracker=0.14s S_after=97500 scored=1536 risk_floor=0.000 allowed=36/36
+[bot] ply move=f5g4 rounds=4 cpp=1 clock=305.8 worlds=1536 tracker=0.03s S_after=27174 scored=1536 risk_floor=0.000 allowed=40/40
+[bot] ply move=g4f3 rounds=4 cpp=1 clock=286.6 worlds=1536 tracker=0.06s S_after=31507 scored=1536 risk_floor=0.000 allowed=37/37
+[bot] ply move=d6e6 rounds=4 cpp=1 clock=269.6 worlds=1536 tracker=0.01s S_after=16731 scored=1536 risk_floor=0.000 allowed=32/32
+[bot] ply move=g8h8 rounds=4 cpp=1 clock=253.5 worlds=1536 tracker=0.28s S_after=100000 scored=1536 risk_floor=0.000 allowed=29/29
+[bot] ply move=h8h7 rounds=3 cpp=1 clock=237.5 worlds=1536 tracker=1.75s S_after=100000 scored=1536 risk_floor=0.000 allowed=32/32
+[bot] ply move=h7h6 rounds=3 cpp=1 clock=223.7 worlds=1536 tracker=1.87s S_after=100000 scored=1536 risk_floor=0.000 allowed=31/31
+[bot] ply move=h6h8 rounds=3 cpp=1 clock=210.6 worlds=1536 tracker=1.88s S_after=100000 scored=1536 risk_floor=0.000 allowed=31/31
+[bot] ply move=c7c6 rounds=3 cpp=1 clock=198.5 worlds=1536 tracker=0.10s S_after=44712 scored=1536 risk_floor=0.000 allowed=32/32
+[bot] ply move=e6c8 rounds=3 cpp=1 clock=187.1 worlds=1536 tracker=0.97s S_after=100000 scored=1536 risk_floor=0.000 allowed=29/29
+[bot] ply move=c8h3 rounds=3 cpp=1 clock=176.3 worlds=1536 tracker=0.39s S_after=34851 scored=1536 risk_floor=0.000 allowed=26/26
+[bot] ply move=g7h6 rounds=4 cpp=1 clock=166.3 worlds=1536 tracker=0.00s S_after=5996 scored=1536 risk_floor=0.000 allowed=21/21
+[bot] ply move=h8g8 rounds=4 cpp=1 clock=156.8 worlds=1536 tracker=0.05s S_after=73428 scored=1536 risk_floor=0.000 allowed=24/24
+[bot] ply move=g6g5 rounds=4 cpp=1 clock=147.8 worlds=1536 tracker=1.32s S_after=100000 scored=1536 risk_floor=0.000 allowed=22/22
+[bot] ply move=g8g5 rounds=4 cpp=1 clock=138.5 worlds=1536 tracker=0.06s S_after=99202 scored=1536 risk_floor=0.000 allowed=22/22
+[bot] ply move=f8e8 rounds=4 cpp=1 clock=130.7 worlds=1536 tracker=0.00s S_after=7768 scored=1536 risk_floor=0.000 allowed=28/28
