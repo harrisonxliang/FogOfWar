@@ -91,11 +91,10 @@ Rook & 60.6\% & 80.7\% & 86.8\% & 89.2\% \\
 Bishop & 63.9\% & 87.1\% & 88.5\% & 91.0\% \\
 Knight & 66.4\% & 78.4\% & 88.1\% & 91.9\% \\
 Pawn & 86.9\% & 54.4\% & 53.7\% & 55.2\% \\
-Empty square & 95.4\% & -- & -- & -- \\
 \bottomrule
 \end{tabularx}
 \end{table}
-Top 3 understates pawns, because several pawns compete for the same three slots.
+Top 3 understates pawns, because several pawns compete for the same three slots. Empty squares, which make up most hidden squares, were labelled correctly 95.4\% of the time.
 
 At the level of whole boards, the model narrows things down but cannot pin the board. Among the boards the tracker says are consistent, the tracker-input model ranked the true board first 38\% of the time and in its top 8 67\% of the time. With eight sampled boards, at least one was exactly right 21\% of the time for the deployed model and 31\% for the tracker-input model, and a typical tracker-input sample had two or three pieces misplaced. On positions with at least 17 consistent boards, the tracker-input model's belief was a median of 4.6 times more concentrated than a uniform guess. But with about 2,000 consistent boards, roughly 250 still looked plausible to it. It is honest about this: the true board fell inside the smallest set of boards holding 90\% of its belief 90.0\% of the time. So the planner always faces a genuinely spread-out belief, which makes the way it combines boards decisive.
 
