@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <cstdlib>  // std::abs(int) — the search kernel's centrality term
 #include <cstring>
+#include <cmath>
+#include <cstddef>
 #include <deque>
 #include <random>
 #include <string>
@@ -65,7 +67,10 @@ struct Tables {
 const int DIAG_DIRS[4][2] = {{1,1},{1,-1},{-1,1},{-1,-1}};
 const int ORTHO_DIRS[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
 
-inline u64 rays(int s, u64 occ, const int dirs[4][2]) {
+// Reference implementation (walks the board square by square); kept for
+// ft_selftest. The live attacks below use precomputed rays (classical
+// first-blocker lookup) — identical sets, ~5-10x faster (Dec 8, P2).
+inline u64 rays_slow(int s, u64 occ, const int dirs[4][2]) {
     u64 out = 0;
     int f0 = file_of(s), r0 = rank_of(s);
     for (int d = 0; d < 4; d++) {
@@ -80,8 +85,31 @@ inline u64 rays(int s, u64 occ, const int dirs[4][2]) {
     }
     return out;
 }
-inline u64 diag_att(int s, u64 occ) { return rays(s, occ, DIAG_DIRS); }
-inline u64 ortho_att(int s, u64 occ) { return rays(s, occ, ORTHO_DIRS); }
+// RAY[d][s]: every square from s (exclusive) to the edge in direction d.
+// d 0..3 increase the square index (N, NE, E, NW), 4..7 decrease it (S, SW, W, SE).
+u64 RAY[8][64];
+struct RayTables {
+    RayTables() {
+        static const int dd[8][2] = {{0,1},{1,1},{1,0},{-1,1},{0,-1},{-1,-1},{-1,0},{1,-1}};
+        for (int d = 0; d < 8; d++)
+            for (int s = 0; s < 64; s++) {
+                u64 r = 0;
+                int f = file_of(s) + dd[d][0], k = rank_of(s) + dd[d][1];
+                while (f >= 0 && f < 8 && k >= 0 && k < 8) { r |= bit(sq(f, k)); f += dd[d][0]; k += dd[d][1]; }
+                RAY[d][s] = r;
+            }
+    }
+} ray_tables_init;
+inline u64 ray_up(int d, int s, u64 occ) {
+    u64 r = RAY[d][s], b = r & occ;
+    return b ? r ^ RAY[d][lsb(b)] : r;
+}
+inline u64 ray_down(int d, int s, u64 occ) {
+    u64 r = RAY[d][s], b = r & occ;
+    return b ? r ^ RAY[d][63 - __builtin_clzll(b)] : r;
+}
+inline u64 diag_att(int s, u64 occ) { return ray_up(1, s, occ) | ray_up(3, s, occ) | ray_down(5, s, occ) | ray_down(7, s, occ); }
+inline u64 ortho_att(int s, u64 occ) { return ray_up(0, s, occ) | ray_up(2, s, occ) | ray_down(4, s, occ) | ray_down(6, s, occ); }
 
 // One world: full board. Field layout matches python-chess attributes.
 struct World {
@@ -92,10 +120,13 @@ struct World {
     uint8_t turn;     // 1 = white to move
     uint8_t pad[6];
     bool operator==(const World& o) const {
-        return std::memcmp(this, &o, sizeof(World)) == 0;
+        return std::memcmp(this, &o, offsetof(World, pad)) == 0;  // pad carries a weight (Dec 8)
     }
 };
 static_assert(sizeof(World) == 80, "World layout");
+// Path log-weight carried in pad[2..5] (diagnostic particle-filter weight, ft_set_weight_mode).
+inline float wget(const World& w) { float f; std::memcpy(&f, &w.pad[2], 4); return f; }
+inline void wset(World& w, float f) { std::memcpy(&w.pad[2], &f, 4); }
 
 struct WorldHash {
     size_t operator()(const World& w) const {
@@ -317,6 +348,50 @@ struct Obs {
 
 using Clock = std::chrono::steady_clock;
 
+// Open-addressing dedup over a growing World vector: slot = index + 1 (0 =
+// empty) plus a 32-bit hash tag, so an insert costs no allocation (the
+// unordered_set it replaces allocated one node per child; Dec 8, P2).
+struct FlatDedup {
+    std::vector<uint32_t> slot, tag;
+    size_t mask = 0, count = 0;
+    void init(size_t expect) {
+        size_t n = 1024;
+        while (n < expect * 2) n <<= 1;
+        slot.assign(n, 0); tag.assign(n, 0); mask = n - 1; count = 0;
+    }
+    void place(size_t h, uint32_t idx) {
+        for (size_t i = h & mask;; i = (i + 1) & mask)
+            if (!slot[i]) { slot[i] = idx + 1; tag[i] = (uint32_t)(h >> 32); return; }
+    }
+    void grow(const std::vector<World>& v) {
+        std::vector<uint32_t> old = std::move(slot);
+        slot.assign(old.size() * 2, 0); tag.assign(old.size() * 2, 0); mask = slot.size() - 1;
+        for (uint32_t s : old) if (s) place(WorldHash()(v[s - 1]), s - 1);
+    }
+    // -1 if w is new (caller appends it at idx), else the index of the equal world.
+    long long insert_idx(const std::vector<World>& v, const World& w, uint32_t idx) {
+        if ((count + 1) * 2 > slot.size()) grow(v);
+        const size_t h = WorldHash()(w);
+        const uint32_t tg = (uint32_t)(h >> 32);
+        for (size_t i = h & mask;; i = (i + 1) & mask) {
+            const uint32_t s = slot[i];
+            if (!s) { slot[i] = idx + 1; tag[i] = tg; count++; return -1; }
+            if (tag[i] == tg && v[s - 1] == w) return (long long)(s - 1);
+        }
+    }
+    // True if w is new; the caller must then append it to v at index idx.
+    bool insert(const std::vector<World>& v, const World& w, uint32_t idx) {
+        if ((count + 1) * 2 > slot.size()) grow(v);
+        const size_t h = WorldHash()(w);
+        const uint32_t tg = (uint32_t)(h >> 32);
+        for (size_t i = h & mask;; i = (i + 1) & mask) {
+            const uint32_t s = slot[i];
+            if (!s) { slot[i] = idx + 1; tag[i] = tg; count++; return true; }
+            if (tag[i] == tg && v[s - 1] == w) return false;
+        }
+    }
+};
+
 struct Tracker {
     int side;
     long long cap = 5000;
@@ -326,6 +401,9 @@ struct Tracker {
     std::string prev_obs;
     std::vector<std::string> history;  // "o<64 chars>" | "m<from>,<to>,<promo>"
     long long stat_capped = 0, stat_truncated = 0, stat_candidates = 0;
+    // Profiling (ft_prof): expansions, seconds generating children, seconds in the
+    // cap cut, children before the cut (sum, max), parents reached / offered.
+    double prof[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     std::vector<Move> moves;  // scratch
     // Belief prior for likelihood-ordered capping (ft_set_prior). Per ORIGINAL
     // square: log P(empty-of-enemy), log P(enemy P..K) — the capmark model's
@@ -345,6 +423,49 @@ struct Tracker {
     struct Group { std::vector<World> v; size_t pos; bool exp; };
     std::deque<Group> parked;
     long long park_cap = 0;
+    // park_merge 1 (Dec 8, P2): a caught-up group also merges into a FULL live
+    // set, and the union is cut by the current observation's prior, so parked
+    // worlds compete on likelihood instead of waiting for room that a
+    // saturated set never has. merge_unseen = prior mask valid this update.
+    int park_merge = 0;
+    // Backlog of unexpanded parents (Dec 8, StrangeFish2-style; ft_set_backlog): when
+    // an expansion runs out of time, the parents it never reached are parked at
+    // this observation instead of being dropped, advanced first, and rejoin S
+    // through the park merge (e.g. when a sharp observation collapses S).
+    int backlog = 0;
+    bool collect_unreached = false;
+    std::vector<World> unreached;
+    long long stat_backlog = 0;
+    int weight_mode = 0;  // 0 off, 1 uniform-random opponent (-log #moves), 2 cumulative prior score,
+                          // 3 cheap-SEE opponent policy (softmax over the parent's moves, weight_tau cp)
+    double weight_tau = 100.0;
+    double weight_lambda = 0.0;   // cut score = prior + weight_lambda * path weight (needs weight_mode)
+    int cut_mode = 0;             // 0 = top keep_top + uniform (v17); 1 = Fearnhead-Clifford on
+                                  // p = (1-cut_floor) softmax(score/cut_T) + cut_floor/N
+    double cut_T = 2.0, cut_floor = 0.05;
+    // Opponent move value for the policy: what it captures minus the mover if it
+    // lands undefended on a square we attack (cp, their perspective).
+    double move_value(const World& w, const Move& mv) const {
+        static const double V[6] = {100, 300, 310, 500, 900, 2000};
+        const int them = !side;
+        double gain = 0.0;
+        if (w.occ[side] & bit(mv.to)) { const int ct = type_at(w, mv.to); if (ct >= 0) gain = V[ct]; }
+        const int pt = type_at(w, mv.from);
+        if (pt == KING && std::abs(file_of(mv.to) - file_of(mv.from)) == 2) return 0.0;  // castling
+        World c = w; push(c, mv);
+        const int lt = mv.promo >= 0 ? mv.promo : pt;
+        double loss = 0.0;
+        if (attacked_by(c, mv.to, side) && !attacked_by(c, mv.to, them)) loss = V[lt];
+        return gain - loss + (mv.promo >= 0 ? V[mv.promo] - V[PAWN] : 0.0);
+    }
+    // Diagnostic probe (ft_set_probe / ft_probe): the TRUE world after the next
+    // observation; the first prior cut of that update records how many
+    // children it had, whether the truth was among them and its rank.
+    bool has_probe = false, probe_done = false;
+    World probe{};
+    std::vector<float> probe_sample;  // (prior, weight) of the truth, then of up to 20000 random children
+    double probe_out[8] = {0, 0, 0, 0, 0, 0, 0, 0};  // children, present, rank(prior), cut, rank(weight), rank(prior+0.5w), rank(prior+w), rank(prior+2w)
+    u64 merge_unseen = 0;
     bool parking_blocked = false;  // while advancing parked groups or rebuilding
     long long stat_park_groups = 0, stat_park_merged = 0, stat_park_dropped = 0, stat_park_recovered = 0;
 
@@ -389,6 +510,15 @@ struct Tracker {
         return w;
     }
 
+    // content_ok without the our-pieces test (a parent before the opponent's
+    // move still holds a piece they may have just captured).
+    bool content_ok_theirs(const Obs& m, const World& w) const {
+        const u64 theirs = w.occ[!side];
+        if (theirs & m.empty) return false;
+        for (int t = 0; t < 6; t++)
+            if ((w.bb[t] & theirs & m.visible) != m.their_type[t]) return false;
+        return true;
+    }
     bool content_ok(const Obs& m, const World& w) const {
         const u64 theirs = w.occ[!side];
         if (theirs & m.empty) return false;
@@ -431,12 +561,131 @@ struct Tracker {
             // score, then a uniform sample of the remainder (robust when the
             // model is confidently wrong). Result is ordered best-first, so a
             // time-truncated expansion next ply reaches likely parents first.
-            order_by_prior(v, unseen);
-            long long top = std::max(1LL, (long long)(keep_top * (double)limit));
-            for (long long i = top; i < limit; i++) {
-                std::uniform_int_distribution<long long> d(i, (long long)v.size() - 1);
-                std::swap(v[i], v[d(rng)]);
+            // Selection instead of a full sort (Dec 8): (score, index) pairs are
+            // a total order, so nth_element keeps exactly the same top set.
+            const long long n = (long long)v.size();
+            std::vector<std::pair<double, uint32_t>> sc(n);
+            for (long long i = 0; i < n; i++)
+                sc[i] = {-(prior_score(v[i], unseen) + (weight_mode ? weight_lambda * (double)wget(v[i]) : 0.0)), (uint32_t)i};
+            if (has_probe && !probe_done) {
+                probe_sample.clear();
+                {
+                    std::mt19937_64 r2(12345 + (u64)n);
+                    const long long k = std::min<long long>(n, 20000);
+                    probe_sample.push_back(0); probe_sample.push_back(0);  // truth slot
+                    for (long long j = 0; j < k; j++) {
+                        const long long q = (long long)(r2() % (u64)n);
+                        probe_sample.push_back((float)-sc[q].first); probe_sample.push_back(wget(v[q]));
+                    }
+                }
+                probe_done = true;
+                probe_out[0] = (double)n; probe_out[1] = 0; probe_out[2] = -1; probe_out[3] = (double)limit;
+                for (long long i = 0; i < n; i++)
+                    if (v[i] == probe) {
+                        probe_out[1] = 1;
+                        probe_sample[0] = (float)-sc[i].first; probe_sample[1] = wget(v[i]);
+                        long long above = 0;
+                        for (long long j = 0; j < n; j++) above += sc[j].first < sc[i].first;
+                        probe_out[2] = (double)above;
+                        if (weight_mode) {
+                            const double lam[4] = {1e9, 0.5, 1.0, 2.0};  // 1e9 = weight alone
+                            for (int k = 0; k < 4; k++) {
+                                auto comb = [&](long long j) {
+                                    const double ww = wget(v[j]);
+                                    return lam[k] > 1e8 ? ww : -sc[j].first + lam[k] * ww;
+                                };
+                                const double ti = comb(i);
+                                long long ab = 0;
+                                for (long long j = 0; j < n; j++) ab += comb(j) > ti;
+                                probe_out[4 + k] = (double)ab;
+                            }
+                        }
+                        break;
+                    }
             }
+            if (cut_mode == 1) {
+                // Fearnhead-Clifford: every world kept with prob min(1, p/c),
+                // exactly `limit` kept (systematic sampling below c); the rest is
+                // the discard tail (parked: best half by score + uniform half).
+                double mx = -1e300;
+                for (long long i = 0; i < n; i++) mx = std::max(mx, -sc[i].first / cut_T);
+                std::vector<double> p(n);
+                double z = 0.0;
+                for (long long i = 0; i < n; i++) { p[i] = std::exp(-sc[i].first / cut_T - mx); z += p[i]; }
+                for (long long i = 0; i < n; i++) p[i] = (1.0 - cut_floor) * p[i] / z + cut_floor / (double)n;
+                double lo = 1e-300, hi = 1.0;
+                for (int it = 0; it < 60; it++) {
+                    const double c = std::sqrt(lo * hi);
+                    double tot = 0.0;
+                    for (long long i = 0; i < n; i++) tot += std::min(1.0, p[i] / c);
+                    if (tot > (double)limit) lo = c; else hi = c;
+                }
+                const double c = hi;
+                std::vector<char> keep(n, 0);
+                long long kept = 0;
+                std::vector<long long> rest;
+                for (long long i = 0; i < n; i++) { if (p[i] >= c) { keep[i] = 1; kept++; } else rest.push_back(i); }
+                std::shuffle(rest.begin(), rest.end(), rng);  // random order -> systematic = stratified-like
+                const long long want = limit - kept;
+                double mass = 0.0;
+                for (long long i : rest) mass += p[i] / c;
+                if (want > 0 && mass > 0) {
+                    const double step = mass / (double)want;
+                    double u = std::uniform_real_distribution<double>(0.0, step)(rng), acc = 0.0;
+                    for (long long i : rest) {
+                        acc += p[i] / c;
+                        while (u < acc && kept < limit) { if (!keep[i]) { keep[i] = 1; kept++; } u += step; }
+                    }
+                }
+                std::vector<std::pair<double, uint32_t>> kept_sc, tail_sc;
+                for (long long i = 0; i < n; i++) (keep[i] ? kept_sc : tail_sc).push_back(sc[i]);
+                std::sort(kept_sc.begin(), kept_sc.end());
+                long long keep_n = (long long)kept_sc.size();
+                if (park_cap > 0 && !parking_blocked && !tail_sc.empty()) {
+                    const long long tn = (long long)tail_sc.size();
+                    if (tn > park_cap) {
+                        const long long head = park_cap / 2;
+                        std::nth_element(tail_sc.begin(), tail_sc.begin() + head, tail_sc.end());
+                        for (long long i = head; i < park_cap; i++) {
+                            std::uniform_int_distribution<long long> d(i, tn - 1);
+                            std::swap(tail_sc[i], tail_sc[d(rng)]);
+                        }
+                        tail_sc.resize(park_cap);
+                    }
+                } else tail_sc.clear();
+                std::vector<World> out;
+                out.reserve(kept_sc.size() + tail_sc.size());
+                for (auto& q : kept_sc) out.push_back(v[q.second]);
+                for (auto& q : tail_sc) out.push_back(v[q.second]);
+                v.swap(out);
+                park_tail(v, keep_n);
+                v.resize(keep_n);
+                return;
+            }
+            long long top = std::max(1LL, (long long)(keep_top * (double)limit));
+            std::nth_element(sc.begin(), sc.begin() + top, sc.end());
+            std::sort(sc.begin(), sc.begin() + top);
+            for (long long i = top; i < limit; i++) {
+                std::uniform_int_distribution<long long> d(i, n - 1);
+                std::swap(sc[i], sc[d(rng)]);
+            }
+            long long keep_n = (park_cap > 0 && !parking_blocked) ? n : limit;
+            if (keep_n > limit && n - limit > park_cap) {
+                // Pick park_tail's group here, on indices, so only limit +
+                // park_cap worlds are copied: the tail's head = the next-most-
+                // likely park_cap/2, then a uniform sample of the rest.
+                const long long head = park_cap / 2;
+                std::nth_element(sc.begin() + limit, sc.begin() + limit + head, sc.end());
+                for (long long i = limit + head; i < limit + park_cap; i++) {
+                    std::uniform_int_distribution<long long> d(i, n - 1);
+                    std::swap(sc[i], sc[d(rng)]);
+                }
+                keep_n = limit + park_cap;
+            }
+            std::vector<World> out;
+            out.reserve(keep_n);
+            for (long long i = 0; i < keep_n; i++) out.push_back(v[sc[i].second]);
+            v.swap(out);
             park_tail(v, limit);
             v.resize(limit);
             return;
@@ -457,14 +706,18 @@ struct Tracker {
         while (!parked.empty() && Clock::now() < deadline) {
             Group& g = parked.front();
             if (g.pos >= history.size()) {
-                if ((long long)(worlds.size() + g.v.size()) <= cap || (long long)worlds.size() < cap / 2) {
+                const bool by_prior = park_merge && merge_unseen;
+                if (by_prior || (long long)(worlds.size() + g.v.size()) <= cap || (long long)worlds.size() < cap / 2) {
                     std::unordered_set<World, WorldHash> seen(worlds.begin(), worlds.end());
                     long long added = 0;
                     for (const World& w : g.v)
                         if (seen.insert(w).second) { worlds.push_back(w); added++; }
                     stat_park_recovered += added;
                     stat_park_merged++;
-                    if ((long long)worlds.size() > cap) cap_in_place(worlds, cap, 0);  // blocked: plain cut
+                    if ((long long)worlds.size() > cap) {
+                        if (by_prior) { has_prior = true; cap_in_place(worlds, cap, merge_unseen); has_prior = false; }
+                        else cap_in_place(worlds, cap, 0);  // blocked: plain cut
+                    }
                     parked.pop_front();
                     continue;
                 }
@@ -502,9 +755,286 @@ struct Tracker {
         return out;
     }
 
-    std::vector<World> expand(const std::vector<World>& in, const Obs& m, double budget_s, long long limit) {
+    // Hidden-move shortcut (Dec 8, P2). If the opponent's move starts and ends
+    // outside our vision Vp (of the parent) and outside our pawns' push and
+    // capture squares SP, the child's vision equals Vp (slider rays only see
+    // occupancy changes ON the ray, i.e. inside Vp; pawn pushes/captures only
+    // look at SP; knights/king see fixed squares) and its visible content is
+    // the parent's (no capture: our pieces are always seen). Excluding castling,
+    // double pushes (ep vision) and ep captures, such a child is valid iff the
+    // PARENT already matches the new observation: one test per parent instead
+    // of a push + vision per child. Exact (test_cpp_tracker equivalence).
+    u64 pawn_special(const World& w) const {
+        const u64 P = w.bb[PAWN] & w.occ[side];
+        u64 sp = 0;
+        for (u64 b = P; b; b &= b - 1) {
+            const int s = lsb(b);
+            sp |= PAWN_ATT[side][s];
+            const int one = s + (side == WHITE ? 8 : -8);
+            if (one >= 0 && one < 64) {
+                sp |= bit(one);
+                if (rank_of(s) == (side == WHITE ? 1 : 6)) sp |= bit(one + (side == WHITE ? 8 : -8));
+            }
+        }
+        return sp;
+    }
+    static bool hidden_move(const World& w, const Move& mv, u64 hid) {
+        if (!((hid >> mv.from) & 1) || !((hid >> mv.to) & 1)) return false;
+        const u64 f = bit(mv.from);
+        if (w.bb[PAWN] & f) {
+            const int d = mv.to - mv.from;
+            if (d == 16 || d == -16) return false;                   // double push: ep vision
+            if ((d & 7) != 0 && !((w.occ[0] | w.occ[1]) & bit(mv.to))) return false;  // ep capture
+        }
+        if ((w.bb[KING] & f) && std::abs(file_of(mv.to) - file_of(mv.from)) == 2) return false;  // castling
+        return true;
+    }
+
+    // ---- Branch-and-bound expansion (Dec 8, P2; ft_set_bnb) ----------------
+    // A child's prior score is its parent's score plus the moved piece's delta
+    // (prior_score sums enemy pieces on unseen squares; only the mover - and the
+    // rook when castling - changes, captures remove OUR pieces, which are always
+    // seen). Phase 1 scores every candidate move without building it. Phase 2
+    // builds + validates (push, observation, vision, dedup) in best-first order
+    // until the live top and the park head are filled; the uniform parts are
+    // rejection-sampled from the unbuilt candidates (uniform over the valid
+    // ones). Candidates below the bar are never built: the enumeration analogue
+    // of an alpha-beta cutoff. Same output distribution as expand + the prior
+    // cap; the parked group is returned in park_out.
+    int bnb = 0;
+    long long stat_bnb_cands = 0, stat_bnb_built = 0, stat_bnb_score_bad = 0;
+    double bprof[6] = {0, 0, 0, 0, 0, 0};  // phase1 s, head s, uniform s, builds head, builds uniform, events
+    struct Cand { double score; uint32_t parent; Move mv; uint8_t known_ok; };
+
+    double piece_delta(int q, int t, u64 unseen) const {
+        return ((unseen >> q) & 1) ? prior[q][t + 1] - prior[q][0] : 0.0;
+    }
+    double cand_score(const World& w, const Move& mv, double ps, u64 unseen) const {
+        const int pt = type_at(w, mv.from);
+        double sc = ps - piece_delta(mv.from, pt, unseen);
+        const int home = (!side) == WHITE ? 0 : 7;
+        if (pt == KING && mv.from == sq(4, home) && (mv.to == sq(6, home) || mv.to == sq(2, home))) {
+            const bool king_side = mv.to == sq(6, home);
+            const int rf = sq(king_side ? 7 : 0, home), rt = sq(king_side ? 5 : 3, home);
+            return sc - piece_delta(rf, ROOK, unseen) + piece_delta(rt, ROOK, unseen) + piece_delta(mv.to, KING, unseen);
+        }
+        return sc + piece_delta(mv.to, mv.promo >= 0 ? mv.promo : pt, unseen);
+    }
+
+    std::vector<World> expand_bnb(const std::vector<World>& in, const Obs& m, double budget_s, long long limit) {
         std::vector<World> out;
         if (in.empty()) return out;
+        const auto prof_t0 = Clock::now();
+        const int them = !side;
+        const u64 unseen = ~m.visible;
+        const u64 base_ours = in[0].occ[side];
+        const u64 lost = base_ours & ~m.ours;
+        if ((m.ours & ~base_ours) || popcnt(lost) > 1) return out;
+        const int lost_sq = lost ? lsb(lost) : -1;
+        u64 to_mask;
+        if (lost_sq >= 0) {
+            int ep_target = side == WHITE ? lost_sq - 8 : lost_sq + 8;
+            to_mask = bit(lost_sq) | ((ep_target >= 0 && ep_target < 64) ? bit(ep_target) : 0);
+        } else {
+            to_mask = ~m.empty & ~base_ours;
+        }
+        const int home = them == WHITE ? 0 : 7;
+        const u64 rook_homes = bit(sq(0, home)) | bit(sq(7, home));
+        const u64 rook_castle_targets = bit(sq(3, home)) | bit(sq(5, home));
+        const u64 king_castle_targets = bit(sq(2, home)) | bit(sq(6, home));
+        const bool timed = budget_s > 0;
+        const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(timed ? budget_s : 0));
+
+        // Parents best-first (a time cut in phase 1 then drops the least likely).
+        std::vector<std::pair<double, uint32_t>> ps(in.size());
+        for (size_t i = 0; i < in.size(); i++) ps[i] = {-prior_score(in[i], unseen), (uint32_t)i};
+        if (timed) std::sort(ps.begin(), ps.end());
+
+        const u64 sp_ours = pawn_special(in[0]);
+        // Phase 1: every candidate move, scored, not built.
+        std::vector<Cand> cands;
+        cands.reserve(in.size() * 8 + 16);
+        for (size_t count = 0; count < ps.size(); count++) {
+            if (timed && (count & 255) == 0 && Clock::now() > deadline) {
+                stat_truncated++;
+                if (collect_unreached)
+                    for (size_t j = count; j < ps.size() && (long long)unreached.size() < park_cap; j++) unreached.push_back(in[ps[j].second]);
+                break;
+            }
+            const World& w = in[ps[count].second];
+            const double pscore = -ps[count].first;
+            const u64 theirs = w.occ[them];
+            u64 vacated = 0, appear = 0;
+            for (int t = 0; t < 6; t++) {
+                u64 mine = w.bb[t] & theirs;
+                vacated |= mine & m.visible & ~m.their_type[t];
+                appear |= m.their_type[t] & ~mine;
+            }
+            u64 from_mask = ~0ULL;
+            if (vacated) {
+                from_mask = vacated;
+                if (vacated & rook_homes) from_mask |= w.bb[KING] & theirs;
+            }
+            u64 local_to = to_mask;
+            if (appear) local_to &= appear | ((appear & rook_castle_targets) ? king_castle_targets : 0);
+            gen_moves(w, from_mask, local_to, moves);
+            const u64 vp = vision(w, side);
+            const bool parent_ok = vp == m.visible && content_ok_theirs(m, w);
+            const u64 hid = ~(vp | sp_ours);
+            for (const Move& mv : moves) {
+                bool is_ep = mv.to == w.ep && w.ep > 0 && (w.bb[PAWN] & bit(mv.from)) &&
+                             file_of(mv.from) != file_of(mv.to) && !((w.occ[0] | w.occ[1]) & bit(mv.to));
+                if (lost_sq < 0) { if (is_ep) continue; }
+                else if (mv.to != lost_sq && !is_ep) continue;
+                const bool hidden = hidden_move(w, mv, hid);
+                if (hidden && !parent_ok) continue;   // provably inconsistent: never built
+                cands.push_back({cand_score(w, mv, pscore, unseen), ps[count].second, mv, (uint8_t)hidden});
+            }
+        }
+        stat_candidates += (long long)cands.size();
+        stat_bnb_cands += (long long)cands.size();
+        const auto bp1 = Clock::now();
+        bprof[0] += std::chrono::duration<double>(bp1 - prof_t0).count(); bprof[5] += 1;
+        const long long built0 = stat_bnb_built;
+        const long long n = (long long)cands.size();
+
+        FlatDedup seen;
+        seen.init(std::min<long long>(n, 4 * limit + park_cap * 2) + 16);
+        std::vector<double> out_score;
+        auto build = [&](const Cand& c) -> bool {
+            World child = in[c.parent];
+            push(child, c.mv);
+            stat_bnb_built++;
+            if (bnb == 2 && std::abs(prior_score(child, unseen) - c.score) > 1e-7) stat_bnb_score_bad++;
+            if (!c.known_ok || bnb == 2) {
+                const bool ok = content_ok(m, child) && vision(child, side) == m.visible;
+                if (c.known_ok && !ok) stat_bnb_score_bad += 1000000;  // shortcut violated (bnb 2 audit)
+                if (!ok) return false;
+            }
+            if (!seen.insert(out, child, (uint32_t)out.size())) return false;
+            out.push_back(child);
+            out_score.push_back(c.score);
+            return true;
+        };
+
+        if (n <= limit) {
+            // every valid child fits under the cap: build them all, no ordering
+            for (long long i = 0; i < n; i++) {
+                if (timed && (i & 255) == 0 && Clock::now() > deadline) { stat_truncated++; break; }
+                build(cands[i]);
+            }
+            return out;
+        }
+        const long long top = std::max(1LL, (long long)(keep_top * (double)limit));
+        const bool parking = park_cap > 0 && !parking_blocked;
+        const long long head_want = top + (parking ? park_cap / 2 : 0);
+        // Phase 2: build in descending score until head_want valid children
+        // (top for the live set, then the park head), chunked selection.
+        long long pos = 0;
+        auto by_score = [](const Cand& a, const Cand& b) {
+            if (a.score != b.score) return a.score > b.score;
+            if (a.parent != b.parent) return a.parent < b.parent;
+            return (a.mv.from * 64 + a.mv.to) * 8 + a.mv.promo < (b.mv.from * 64 + b.mv.to) * 8 + b.mv.promo;
+        };
+        bool out_of_time = false;
+        while ((long long)out.size() < head_want && pos < n) {
+            long long chunk = std::min(n - pos, std::max<long long>(4096, 2 * (head_want - (long long)out.size())));
+            if (pos + chunk < n) std::nth_element(cands.begin() + pos, cands.begin() + pos + chunk, cands.end(), by_score);
+            std::sort(cands.begin() + pos, cands.begin() + pos + chunk, by_score);
+            const long long end = pos + chunk;
+            for (; pos < end && (long long)out.size() < head_want; pos++) {
+                if (timed && (pos & 255) == 0 && Clock::now() > deadline) { out_of_time = true; break; }
+                build(cands[pos]);
+            }
+            if (out_of_time) { stat_truncated++; break; }
+        }
+        const long long n_live_top = std::min<long long>(top, (long long)out.size());
+        const auto bp2 = Clock::now();
+        bprof[1] += std::chrono::duration<double>(bp2 - bp1).count();
+        bprof[3] += (double)(stat_bnb_built - built0);
+        const long long built1 = stat_bnb_built;
+        if (pos >= n) {
+            // everything built: nothing was pruned, the result fits the plain path
+            prof[0] += 1; prof[1] += std::chrono::duration<double>(Clock::now() - prof_t0).count();
+            prof[3] += (double)out.size(); prof[4] = std::max(prof[4], (double)out.size());
+            if ((long long)out.size() > limit) {
+                // more valid children than the cap: exact top + uniform via the normal cut
+                cap_in_place(out, limit, unseen);
+            }
+            return out;
+        }
+        // Uniform parts by rejection sampling over [H = built ranks top.., R = unbuilt cands[pos..)].
+        // H members are already valid; an R draw is built on demand (rejected if invalid/dup).
+        std::vector<uint32_t> head_idx;   // indices into out of H (ranks top..)
+        for (long long i = n_live_top; i < (long long)out.size(); i++) head_idx.push_back((uint32_t)i);
+        std::vector<uint32_t> live_idx;
+        live_idx.reserve(limit);
+        for (long long i = 0; i < n_live_top; i++) live_idx.push_back((uint32_t)i);
+        long long r_lo = pos;                  // R = cands[r_lo, n), shrinks by swap-to-front
+        auto draw_from_R = [&](long long& lo) -> long long {  // index into out, or -1
+            while (lo < n) {
+                std::uniform_int_distribution<long long> d(lo, n - 1);
+                const long long j = d(rng);
+                std::swap(cands[lo], cands[j]);
+                const Cand c = cands[lo++];
+                if (build(c)) return (long long)out.size() - 1;
+            }
+            return -1;
+        };
+        long long guard = 0;
+        while ((long long)live_idx.size() < limit && (r_lo < n || !head_idx.empty())) {
+            if (timed && (++guard & 255) == 0 && Clock::now() > deadline) { stat_truncated++; break; }
+            const long long h = (long long)head_idx.size(), r = n - r_lo;
+            std::uniform_int_distribution<long long> d(0, h + r - 1);
+            const long long k = d(rng);
+            if (k < h) {
+                std::swap(head_idx[k], head_idx.back());
+                live_idx.push_back(head_idx.back());
+                head_idx.pop_back();
+            } else {
+                // one attempt: an invalid/duplicate draw is discarded and the
+                // H-vs-R choice redrawn (uniform over valid children overall)
+                std::uniform_int_distribution<long long> dr(r_lo, n - 1);
+                std::swap(cands[r_lo], cands[dr(rng)]);
+                if (build(cands[r_lo++])) live_idx.push_back((uint32_t)(out.size() - 1));
+            }
+        }
+        std::vector<World> live;
+        live.reserve(live_idx.size() + (parking ? park_cap : 0));
+        for (uint32_t i : live_idx) live.push_back(out[i]);
+        if (parking && (r_lo < n || !head_idx.empty())) {
+            // park group: the best remaining H (the next-most-likely), then uniform from R
+            std::sort(head_idx.begin(), head_idx.end(), [&](uint32_t a, uint32_t b) {
+                return out_score[a] != out_score[b] ? out_score[a] > out_score[b] : a < b; });
+            const long long head = park_cap / 2;
+            long long parked_n = 0;
+            for (uint32_t i : head_idx) { if (parked_n >= head) break; live.push_back(out[i]); parked_n++; }
+            while (parked_n < park_cap && r_lo < n) {
+                if (timed && (++guard & 255) == 0 && Clock::now() > deadline) break;
+                const long long got = draw_from_R(r_lo);
+                if (got >= 0) { live.push_back(out[got]); parked_n++; }
+            }
+        }
+        const auto prof_t1 = Clock::now();
+        bprof[2] += std::chrono::duration<double>(prof_t1 - bp2).count();
+        bprof[4] += (double)(stat_bnb_built - built1);
+        prof[0] += 1; prof[1] += std::chrono::duration<double>(prof_t1 - prof_t0).count();
+        prof[7] += std::chrono::duration<double>(prof_t1 - prof_t0).count();
+        prof[3] += (double)n; prof[4] = std::max(prof[4], (double)n);
+        stat_capped++;
+        const long long live_n = (long long)live_idx.size();
+        park_tail(live, live_n);
+        live.resize(live_n);
+        return live;
+    }
+
+    std::vector<World> expand(const std::vector<World>& in, const Obs& m, double budget_s, long long limit) {
+        if (bnb && has_prior && limit > 0) return expand_bnb(in, m, budget_s, limit);
+        std::vector<World> out;
+        if (in.empty()) return out;
+        const auto prof_t0 = Clock::now();
+        size_t prof_reached = 0;
         const int them = !side;
         const u64 base_ours = in[0].occ[side];
         const u64 lost = base_ours & ~m.ours;
@@ -539,11 +1069,18 @@ struct Tracker {
         const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
             std::chrono::duration<double>(timed ? budget_s : 0));
 
-        std::unordered_set<World, WorldHash> seen;
-        seen.reserve(in.size() * 4 + 16);
+        FlatDedup seen;
+        seen.init(in.size() * 4 + 16);
+        const u64 sp_ours = pawn_special(in[0]);
         for (size_t count = 0; count < order.size(); count++) {
-            if (timed && (count & 63) == 0 && Clock::now() > deadline) { stat_truncated++; break; }
+            if (timed && (count & 63) == 0 && Clock::now() > deadline) {
+                stat_truncated++;
+                if (collect_unreached)
+                    for (size_t j = count; j < order.size() && (long long)unreached.size() < park_cap; j++) unreached.push_back(in[order[j]]);
+                break;
+            }
             const World& w = in[order[count]];
+            prof_reached = count + 1;
             const u64 theirs = w.occ[them];
             u64 vacated = 0, appear = 0;
             for (int t = 0; t < 6; t++) {
@@ -559,20 +1096,58 @@ struct Tracker {
             u64 local_to = to_mask;
             if (appear) local_to &= appear | ((appear & rook_castle_targets) ? king_castle_targets : 0);
             gen_moves(w, from_mask, local_to, moves);
+            const u64 vp = vision(w, side);
+            const bool parent_ok = vp == m.visible && content_ok_theirs(m, w);
+            const u64 hid = ~(vp | sp_ours);
+            float wdelta = 0.0f;
+            double lse = 0.0;
+            if (weight_mode == 1 || weight_mode == 3) {
+                static thread_local std::vector<Move> all;
+                gen_moves(w, ~0ULL, ~0ULL, all);
+                wdelta = -std::log((float)std::max<size_t>(1, all.size()));
+                if (weight_mode == 3) {
+                    double mx = -1e18; static thread_local std::vector<double> vals; vals.clear();
+                    for (const Move& a : all) { vals.push_back(move_value(w, a) / weight_tau); mx = std::max(mx, vals.back()); }
+                    double sum = 0.0; for (double x : vals) sum += std::exp(x - mx);
+                    lse = mx + std::log(std::max(sum, 1e-300));
+                }
+            }
             for (const Move& mv : moves) {
                 bool is_ep = mv.to == w.ep && w.ep > 0 && (w.bb[PAWN] & bit(mv.from)) &&
                              file_of(mv.from) != file_of(mv.to) && !((w.occ[0] | w.occ[1]) & bit(mv.to));
                 if (lost_sq < 0) { if (is_ep) continue; }
                 else if (mv.to != lost_sq && !is_ep) continue;
                 stat_candidates++;
+                const bool hidden = hidden_move(w, mv, hid);
+                if (hidden && !parent_ok) continue;
                 World child = w;
                 push(child, mv);
-                if (!content_ok(m, child)) continue;
-                if (vision(child, side) != m.visible) continue;
-                if (seen.insert(child).second) out.push_back(child);
+                if (!hidden) {
+                    if (!content_ok(m, child)) continue;
+                    if (vision(child, side) != m.visible) continue;
+                }
+                if (weight_mode) {
+                    float cw = wget(w) + (weight_mode == 3 ? (float)(move_value(w, mv) / weight_tau - lse) : wdelta);
+                    if (weight_mode == 2 && has_prior) cw = wget(w) + (float)prior_score(child, ~m.visible);
+                    wset(child, cw);
+                    const long long ex = seen.insert_idx(out, child, (uint32_t)out.size());
+                    if (ex < 0) out.push_back(child);
+                    else {
+                        const float a = wget(out[ex]), b = cw;
+                        const float mx = std::max(a, b);
+                        wset(out[ex], weight_mode == 1 ? mx + std::log(std::exp(a - mx) + std::exp(b - mx)) : mx);
+                    }
+                    continue;
+                }
+                if (seen.insert(out, child, (uint32_t)out.size())) out.push_back(child);
             }
         }
+        const auto prof_t1 = Clock::now();
+        prof[0] += 1; prof[1] += std::chrono::duration<double>(prof_t1 - prof_t0).count();
+        prof[3] += (double)out.size(); prof[4] = std::max(prof[4], (double)out.size());
+        prof[5] += (double)prof_reached; prof[6] += (double)in.size();
         cap_in_place(out, limit, ~m.visible);
+        prof[2] += std::chrono::duration<double>(Clock::now() - prof_t1).count();
         return out;
     }
 
@@ -595,14 +1170,25 @@ struct Tracker {
         const auto t0 = Clock::now();
         Obs m;
         if (!m.parse(obs, side)) return -1;
+        probe_done = false; for (double& x : probe_out) x = 0;
         history.push_back(std::string("o") + std::string(obs, 64));
         if (!expect_expand) {
             worlds = filter(worlds, m);
             expect_expand = true;
         } else {
+            unreached.clear();
+            collect_unreached = backlog && park_cap > 0 && !parking_blocked;
             worlds = expand(worlds, m, budget_s, cap);
+            collect_unreached = false;
+            if (!unreached.empty()) {
+                Group g; g.v.swap(unreached); g.pos = history.size() - 1; g.exp = true;
+                parked.push_front(std::move(g));
+                stat_backlog++;
+                while (parked.size() > 3) { parked.pop_back(); stat_park_dropped++; }
+            }
         }
         cap_in_place(worlds, cap, ~m.visible);
+        merge_unseen = has_prior ? ~m.visible : 0;
         has_prior = false;  // a prior is valid for ONE observation only
         prev_obs.assign(obs, 64);
         if (budget_s > 0 && !parked.empty()) {
@@ -1058,9 +1644,68 @@ FT_API long long ft_dump(void* h, unsigned long long* out, long long n) {
 }
 FT_API long long ft_danger_index(void* h) { return static_cast<Tracker*>(h)->danger_index(); }
 FT_API long long ft_rebuild(void* h, double budget_s, long long beam) { return static_cast<Tracker*>(h)->rebuild(budget_s, beam); }
+FT_API void ft_set_probe(void* h, const unsigned long long* in) {
+    auto* t = static_cast<Tracker*>(h);
+    t->probe = from_fields(in); t->has_probe = true;
+}
+FT_API void ft_probe(void* h, double* out) { auto* t = static_cast<Tracker*>(h); for (int i = 0; i < 8; i++) out[i] = t->probe_out[i]; }
+FT_API void ft_set_weight_mode(void* h, long long mode) { static_cast<Tracker*>(h)->weight_mode = (int)mode; }
+FT_API long long ft_probe_sample(void* h, float* out, long long cap) {
+    auto* t = static_cast<Tracker*>(h);
+    const long long n = std::min<long long>(cap, (long long)t->probe_sample.size());
+    for (long long i = 0; i < n; i++) out[i] = t->probe_sample[i];
+    return n;
+}
+FT_API void ft_set_cut(void* h, long long mode, double T, double floor_, double lam) {
+    auto* t = static_cast<Tracker*>(h);
+    t->cut_mode = (int)mode; t->cut_T = T; t->cut_floor = floor_; t->weight_lambda = lam;
+}
+FT_API void ft_set_backlog(void* h, long long on) { static_cast<Tracker*>(h)->backlog = (int)on; }
+FT_API void ft_set_weight_tau(void* h, double tau) { static_cast<Tracker*>(h)->weight_tau = tau; }
 FT_API void ft_set_single(void* h, const unsigned long long* in) {
     auto* t = static_cast<Tracker*>(h);
     t->worlds.assign(1, from_fields(in));
+}
+// Checks the table-driven slider attacks against the square-walking reference
+// on `n` random occupancies; returns the number of mismatches (0 = pass).
+FT_API long long ft_selftest(long long n, unsigned long long seed) {
+    std::mt19937_64 r(seed);
+    long long bad = 0;
+    for (long long i = 0; i < n; i++) {
+        u64 occ = r() & r();
+        if (i & 1) occ &= r();
+        const int s = (int)(r() & 63);
+        if (diag_att(s, occ) != rays_slow(s, occ, DIAG_DIRS)) bad++;
+        if (ortho_att(s, occ) != rays_slow(s, occ, ORTHO_DIRS)) bad++;
+    }
+    return bad;
+}
+// Capmark score of every world in S (bot/beliefs.score_fields in C++):
+// table = 64x7 log-probs by ORIGINAL square (col 0 = no enemy piece, 1..6 =
+// enemy P..K), unseen = our unseen squares. out[i] = sum over unseen squares
+// of table[sq][class of world i]. ~100x faster than dump + numpy at 100k.
+FT_API long long ft_score(void* h, const double* table, unsigned long long unseen, double* out) {
+    auto* t = static_cast<Tracker*>(h);
+    double base = 0.0;
+    for (u64 b = unseen; b; b &= b - 1) base += table[lsb(b) * 7];
+    const int them = !t->side;
+    const long long n = (long long)t->worlds.size();
+    for (long long i = 0; i < n; i++) {
+        const World& w = t->worlds[i];
+        double s = base;
+        const u64 theirs = w.occ[them] & unseen;
+        for (int k = 0; k < 6; k++)
+            for (u64 b = w.bb[k] & theirs; b; b &= b - 1) {
+                const int q = lsb(b);
+                s += table[q * 7 + k + 1] - table[q * 7];
+            }
+        out[i] = s;
+    }
+    return n;
+}
+FT_API void ft_prof(void* h, double* out) {
+    auto* t = static_cast<Tracker*>(h);
+    for (int i = 0; i < 8; i++) out[i] = t->prof[i];
 }
 FT_API void ft_stats(void* h, long long* out) {
     auto* t = static_cast<Tracker*>(h);
@@ -1076,6 +1721,13 @@ FT_API void ft_set_seen_key(double scale) { S_SEEN_SCALE = scale; }
 FT_API void ft_set_vision(double scale) { S_VISION_SCALE = scale; }
 FT_API void ft_set_pawn_fog(double scale) { S_PAWN_FOG_SCALE = scale; }
 FT_API void ft_set_park(void* h, long long cap) { static_cast<Tracker*>(h)->park_cap = cap; }
+FT_API void ft_bnb_prof(void* h, double* out) { auto* t = static_cast<Tracker*>(h); for (int i = 0; i < 6; i++) out[i] = t->bprof[i]; }
+FT_API void ft_set_bnb(void* h, long long on) { static_cast<Tracker*>(h)->bnb = (int)on; }
+FT_API void ft_bnb_stats(void* h, long long* out) {
+    auto* t = static_cast<Tracker*>(h);
+    out[0] = t->stat_bnb_cands; out[1] = t->stat_bnb_built; out[2] = t->stat_bnb_score_bad;
+}
+FT_API void ft_set_park_merge(void* h, long long mode) { static_cast<Tracker*>(h)->park_merge = (int)mode; }
 FT_API void ft_park_stats(void* h, long long* out) {
     auto* t = static_cast<Tracker*>(h);
     out[0] = t->stat_park_groups; out[1] = t->stat_park_merged; out[2] = t->stat_park_dropped;

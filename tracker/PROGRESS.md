@@ -7,6 +7,59 @@ box is 2 cores, so treat timings as optimistic-to-similar.
 
 ---
 
+## Update (Dec 8-9): enumeration on top of v17 (worktree FogOfWar-enum, branch p2-enum-dec8)
+
+Benchmark: `tracker/enum_bench.py` replays OUR side of the 200 downloaded arena games
+(local_games/arena_ours) through the live tracker pipeline (observe -> cap prior -> update,
+park 100k) and records whether the true board is in S at each of our decisions;
+`tracker/enum_compare.py` compares runs. Variants ran on the 121 games that reach |S| >= 50k
+(all absences are there), 2 processes, same load. Reference binary = v17 (`fowtrack_base.dll`).
+
+**v17 baseline (200 games):** true board absent on 3.2-3.4% of decisions (15% when |S| >= 20k);
+black 5.2% vs white 1.7%; truth in the scored top-1536 73%. Two runs of the same build differ
+by ~0.3 pt (timing noise). Probe (`ft_set_probe`): the truth is ALWAYS among the generated
+children; it is lost at the cut, ranked 88k-480k of 160k-1M children (median ~30% from top).
+
+**What worked**
+- Speed, identical sets (`test_enum_exact.py`: same world sets as v17 on 1,695 uncapped updates,
+  max |S| 869k; `test_cpp_tracker.py` passes): table-driven slider attacks (`ft_selftest`),
+  flat open-addressing dedup instead of `unordered_set`, nth_element cut, exact hidden-move
+  shortcut (a move off our vision/pawn squares is valid iff the parent matches the observation).
+  ~2x uncapped throughput. `ft_score`: capmark score of all of S in C++ (115 ms -> 6 ms; wired
+  into `CapmarkWeighter.score_worlds` via `score_tracker`, numpy fallback).
+- Bigger cap, plain expansion (121 cap games, truth absent / games with any absence):
+  100k 5.00% / 37  ->  200k 3.73% / 27  ->  200k + backlog 3.61% / 25  ->  300k + backlog 3.59% / 21.
+- Path weight (`ft_set_weight_mode 1`: each world carries log P(path) under a uniform-random
+  opponent, -log #moves of the parent per opponent move, logsumexp on merge) ranked as
+  prior + 0.5 * weight, pure top-K (keep_top 1.0): 200k + backlog 2.97% / 24 (vs 3.61%).
+  Offline on 504 logged cuts (`enum_cutlog.py` + `enum_cutrules.py`): per-cut miss probability
+  v17 rule 12.4% -> top-K on prior + 0.5w 7.7%. Opponent-policy weights (cheap SEE softmax,
+  mode 3) and cumulative prior (mode 2) helped less than mode 1.
+
+**What didn't**
+- Speed alone: truth retention unchanged (parents are already expanded in prior order, so a
+  time cut drops the same worlds the cap would).
+- Branch-and-bound expansion (`ft_set_bnb`, exact delta scoring, sound on 819 updates): at 200k/
+  300k it runs out of time building candidates and loses truths (c561mhun) -> off.
+- Prior-merge of parked groups (6.66% absent), prior fed on every update (no gain), uniform
+  floors / temperatures in a Fearnhead-Clifford cut (worse than top-K offline).
+- Backlog of unexpanded parents (`ft_set_backlog`): ~0.1 pt, but doubles tracker p90 time.
+
+**Knobs (defaults = v17):** configs.tracker_cap, tracker_backlog, tracker_weight_mode,
+tracker_weight_lambda, tracker_keep_top, tracker_bnb, tracker_park_merge, tracker_prior_min.
+- Weight without backlog: 200k 2.78% / 23 (upd 251/885 ms mean/p90); **300k 2.53% / 20**
+  (upd 235/780 ms) -- best (v17-style 100k: 5.00% / 37, 159/367 ms).
+- A/B 180+2, 12x2 games, kernel only (no Stockfish locally), candidate tracker_cap=300000,
+  weight_mode=1, weight_lambda=0.5, keep_top=1.0 vs HEAD (v17): **W13 L10 D1, score 0.562**
+  (data/enum/ab_cap300_w.log). Positive but within noise at 24 games (ab.py does not log termination reasons).
+Dec 9: defaults switched (configs: tracker_cap 300000, weight_mode 1, weight_lambda 0.5,
+keep_top 1.0) and ZIP built: dist/fow_submission_v18_enum.zip (79.7 MiB, Stockfish 19 linux
+universal shipped, handshake ok, sha256 e99166c4...). Not uploaded, not committed; the
+50-clean-games check was skipped at the user's request.
+Research: reports/Fog of war enumeration missing ideas.md (main checkout).
+
+---
+
 ## Update (Nov 28, evening): compiled C++ core
 
 - Installed MinGW-w64 GCC 16.2 via winget (`BrechtSanders.WinLibs.POSIX.UCRT`).

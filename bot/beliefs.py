@@ -172,6 +172,20 @@ class CapmarkWeighter:
     topk = True
     topk_random = 128   # random extras kept for diversity (never only the top)
 
+    def score_tracker(self, tracker):
+        """score_fields over all of S computed inside the C++ tracker (no
+        100k x 11 dump, no numpy unpack: ~5 ms instead of ~300 ms at 100k);
+        None when the tracker build lacks ft_score."""
+        if not hasattr(tracker, 'score_all'):
+            return None
+        view = self.tracker.features()
+        probs = self.belief.marginals(view)
+        log_probs = np.log(np.maximum(probs, 1e-12))
+        unseen = [i for i, ch in enumerate(view.obs) if ch == '?']
+        if not unseen:
+            return np.zeros(tracker.size())
+        return tracker.score_all(log_probs, unseen)
+
     def score_fields(self, fields, view=None):
         """Capmark log-probs for an (n, 11) uint64 field array; identical to
         score_boards() on the same worlds (unit-tested), vectorised."""
@@ -200,9 +214,11 @@ class CapmarkWeighter:
         if total > max_scored and self.topk and tracker is not None \
                 and hasattr(tracker, 'dump_fields'):
             try:
-                fields = tracker.dump_fields()
-                if fields.shape[0] == total:
-                    scores = self.score_fields(fields)
+                scores = self.score_tracker(tracker)
+                if scores is None:
+                    fields = tracker.dump_fields()
+                    scores = self.score_fields(fields) if fields.shape[0] == total else None
+                if scores is not None and len(scores) == total:
                     danger = worlds.danger_raw
                     k = max_scored
                     m = min(int(self.topk_random), k // 4)
@@ -215,8 +231,9 @@ class CapmarkWeighter:
                             chosen.append(raw); seen.add(raw)
                         if len(chosen) >= k - m:
                             break
-                    rest = [int(i) for i in order[k - m:] if int(i) not in seen]
-                    if m and rest:
+                    rest = order[k - m:]   # same list as before, built in numpy (100k)
+                    rest = rest[~np.isin(rest, np.fromiter(seen, dtype=np.int64))]
+                    if m and len(rest):
                         pick = rng.choice(np.arange(len(rest)), size=min(m, len(rest)), replace=False)
                         chosen += [rest[int(i)] for i in sorted(pick)]
                     boards = [worlds[worlds.lazy_index(raw)] for raw in chosen]
