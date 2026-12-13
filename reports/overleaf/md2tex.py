@@ -152,7 +152,8 @@ while j < len(lines):
             body.append(r'\begin{abstract}' + '\n')
             in_abstract = True
         else:
-            body.append(r'\section{' + inline(re.sub(r'^\d+\.\s*', '', h)) + '}\n')
+            star = '' if re.match(r'^\d+\.', h) else '*'   # unnumbered heading in Markdown -> \section*
+            body.append('\\section' + star + '{' + inline(re.sub(r'^\d+\.\s*', '', h)) + '}\n')
         j += 1
         continue
     if st.startswith('### '):
