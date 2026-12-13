@@ -1,7 +1,6 @@
-# Fog-of-War Chess Bot: Final Report
+# Good Beliefs, Bad Decisions: Diffusion-Weighted Board Tracking in Fog-of-War Chess
 
 **Team "baby there's no plane":** Harrison Liang, David Coll, Christine Onianwa
-6.7980 Fall 2026, final project report
 
 ## 1. Overview
 

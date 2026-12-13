@@ -77,7 +77,8 @@ title = lines[0].lstrip('# ').strip()
 i = 1
 while not lines[i].strip():
     i += 1
-team_line, course_line = lines[i], lines[i + 1]
+team_line = lines[i]
+course_line = lines[i + 1] if lines[i + 1].strip() and not lines[i + 1].startswith('#') else ''
 
 body, para, lst, lst_kind = [], [], [], None
 pending_caption = None
@@ -98,7 +99,7 @@ def flush_list():
         lst, lst_kind = [], None
 
 
-j = i + 2
+j = i + (2 if course_line else 1)
 in_abstract = False
 while j < len(lines):
     l = lines[j]
@@ -205,7 +206,7 @@ preamble = r'''\documentclass[11pt]{article}
 doc = preamble + (
     f'\\title{{{inline(title)}}}\n'
     f'\\author{{{inline(members)}\\\\\n'
-    f'\\small Team ``{esc(team)}\'\' \\quad {inline(course)}}}\n\\date{{}}\n\n'
+    f'\\small Team ``{esc(team)}\'\'' + (f' \\quad {inline(course)}' if course else '') + '}\n\\date{}\n\n'
     '\\begin{document}\n\\maketitle\n\\vspace{-2.5em}\n\n' + '\n'.join(body) + '\n\\end{document}\n')
 
 OUT.mkdir(parents=True, exist_ok=True)
