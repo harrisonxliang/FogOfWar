@@ -50,18 +50,18 @@ Each input made the model more accurate (Table 1). We report balanced accuracy, 
 
 Table 2 breaks this down by piece and compares the model with logic alone, meaning a uniform guess over the boards the tracker says are consistent. The model is much better at placing the king, knights and rooks, where logic leaves many options. For queens, bishops and pawns, logic already does most of the work. The probabilities are also well calibrated: when the model gives a square 70%, it is right about 70% of the time, and its calibration error is at most 0.005 for every class.
 
-**Table 2.** Per-piece results on held-out teams. Accuracy: share of hidden squares holding that piece that the deployed model labels correctly. Top n+2: how often a piece's true square is among the n+2 most likely squares for its type, where n is the number of hidden pieces of that type (so top 3 for a king or queen). Shown for a uniform guess over the consistent boards ("logic only"), the deployed model and the tracker-input model, on positions where the tracker can list every consistent board.
+**Table 2.** Per-piece results on held-out teams. "Model" is the deployed model; "model + tracker input" is the version that also sees the tracker's allowed pieces per square (not deployed). Square accuracy: of the hidden squares that actually hold this piece, the share where the model's top guess is this piece. Top n+2: how often a piece's true square is among the n+2 most likely squares for its type, where n is the number of hidden pieces of that type (so top 3 for a king or queen); "logic only" is a uniform guess over the boards the tracker says are consistent. Top n+2 is measured on positions where the tracker can list every consistent board.
 
-| Piece | Accuracy | Top n+2, logic only | Top n+2, deployed | Top n+2, tracker-input |
-|---|---|---|---|---|
-| King | 54.7% | 75.7% | 88.0% | 90.9% |
-| Queen | 54.7% | 88.0% | 87.9% | 90.1% |
-| Rook | 60.6% | 83.7% | 89.9% | 91.6% |
-| Bishop | 63.9% | 91.2% | 91.7% | 93.8% |
-| Knight | 66.4% | 88.1% | 93.7% | 95.9% |
-| Pawn | 86.9% | 97.2% | 96.7% | 98.3% |
+| Piece | Square accuracy, model | Square accuracy, model + tracker input | Top n+2, logic only | Top n+2, model | Top n+2, model + tracker input |
+|---|---|---|---|---|---|
+| King | 54.7% | 57.8% | 75.7% | 88.0% | 90.9% |
+| Queen | 54.7% | 55.9% | 88.0% | 87.9% | 90.1% |
+| Rook | 60.6% | 62.8% | 83.7% | 89.9% | 91.6% |
+| Bishop | 63.9% | 65.8% | 91.2% | 91.7% | 93.8% |
+| Knight | 66.4% | 71.0% | 88.1% | 93.7% | 95.9% |
+| Pawn | 86.9% | 90.4% | 97.2% | 96.7% | 98.3% |
 
-Empty squares, which make up most hidden squares, were labelled correctly 95.4% of the time.
+Empty squares, which make up most hidden squares, were labelled correctly 95.4% of the time by the model and 96.2% with the tracker input.
 
 At the level of whole boards, the model narrows things down but cannot pin the board. Among the boards the tracker says are consistent, the tracker-input model ranked the true board first 38% of the time and in its top 8 67% of the time. With eight sampled boards, at least one was exactly right 21% of the time for the deployed model and 31% for the tracker-input model, and a typical tracker-input sample had two or three pieces misplaced. On positions with at least 17 consistent boards, the tracker-input model's belief was a median of 4.6 times more concentrated than a uniform guess. But with about 2,000 consistent boards, roughly 250 still looked plausible to it. It is honest about this: the true board fell inside the smallest set of boards holding 90% of its belief 90.0% of the time. So the planner always faces a genuinely spread-out belief, which makes the way it combines boards decisive.
 

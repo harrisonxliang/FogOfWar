@@ -59,6 +59,8 @@ def table(rows, caption):
     spec = ''.join('X' if longest[i] > 28 else 'l' for i in range(n))
     if 'X' not in spec:
         spec = 'X' + spec[1:]
+    if n > 4:                     # wide numeric tables: let every value column wrap evenly
+        spec = 'l' + 'X' * (n - 1)
     s = [r'\begin{table}[htbp]', r'\centering\small']
     if caption:
         s.append(r'\caption{' + caption + '}')
