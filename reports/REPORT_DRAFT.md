@@ -31,18 +31,42 @@ Keeping the true board did not by itself improve play. On the 1,074-position ben
 
 ### 3.2 Belief model
 
-The belief model is a small transformer (0.81M parameters) trained as a masked discrete diffusion model on 19,263 arena games from 50 teams. Given our observation history, it predicts what is on each square we cannot see. We also give it "capture marks", the squares where we lost a piece. In the bot it scores the boards in the tracker's set. The deployed model, quantised to 8-bit integers, is under 1 MB and scores a batch of boards in about 0.2 s.
+The tracker tells us which boards are possible but not which are likely, so we trained a model to predict the hidden part of the board from what we have seen. Everything is computed from our own observations and moves. The board is mirrored when we play black, so our pieces always start on the first two ranks.
 
-As a model it worked well (Table 1). On 4,938 games from five teams it never saw in training, it needed 0.27 bits per hidden square. That compares with 0.85 for a frequency baseline and 1.63 for assuming pieces stay where we last saw them. Its probabilities were also well calibrated, with an expected calibration error of at most 0.005 for every piece type. Capture marks and more training data each helped a little.
+Each of the 64 squares gets four inputs. The first is what we currently see there (nothing, one of our pieces, or a visible enemy piece). The second is the last enemy piece we saw there, and the third is how long ago that was (1, 2, 3-5 or 6+ plies). The fourth is a mask showing which squares are hidden. We add "capture marks": when one of our pieces disappears without us moving it, an enemy piece must be standing on that square, and we record its type if we saw which piece left its square. Three global inputs complete the picture: the enemy pieces still on the board (the starting set minus what we have captured), the move number, and the side to move. The model is a 4-layer transformer of width 128 with 4 attention heads (0.81M parameters) over 73 tokens: the 64 squares, 7 piece-count tokens, and the move and side tokens. For every hidden square it outputs a distribution over empty or one of the six enemy piece types.
 
-**Table 1.** Belief model quality on five held-out teams (95% confidence intervals in brackets).
+We trained it as a masked discrete diffusion model. During training, a random fraction of the hidden squares are filled in with their true contents, and the model learns to predict the rest. One network therefore gives both a one-shot predictor, with every hidden square masked, and a step-by-step sampler that fills squares in over a few passes. The training data were 19,263 arena games from 50 teams. We tested on 4,938 games (814k positions) from five other teams that the model never saw, which matters because opponents differ a lot in style. Each configuration was trained with a single seed.
+
+In the bot, the model runs once per move with every hidden square masked. A board from the tracker is scored by adding up the log-probabilities of its contents on the hidden squares, which treats the squares as independent. This is much cheaper than the exact likelihood, but it ignores correlations between squares, such as pawn structure. Up to 1,536 boards per move were scored this way. Their weights were then sharpened or flattened with a temperature, and in v11 mixed 70/30 with a uniform distribution, before the planner sampled from them. The deployed model is quantised to 8-bit integers. It is 0.95 MB, agrees with the full-precision model on 99.6% of squares, and scores a batch in about 0.2 s on the arena's two CPUs.
+
+As a model it worked well (Table 1). On the held-out teams it needed 0.27 bits per hidden square, against 0.85 for a frequency baseline and 1.63 for assuming pieces stay where we last saw them. Capture marks and more training data (17k to 30k replays) each helped a little. The middlegame was hardest: 0.35 bits per square for moves 11-30, against 0.17 in the first 10 moves. Its probabilities were well calibrated, with an expected calibration error of at most 0.005 for every piece type (bishops and rooks were slightly overconfident between 0.6 and 0.9). The model's own uncertainty also matched its actual error square by square.
+
+**Table 1.** Belief model quality on five held-out teams (95% confidence intervals in brackets). Bits are per hidden square; lower is better.
 
 | Model | Bits per hidden square | Bits per square, true board | Accuracy |
 |---|---|---|---|
 | Diffusion + capture marks | **0.271** [0.269, 0.274] | **0.281** | 0.889 |
 | Diffusion, no capture marks | 0.288 | 0.296 | 0.885 |
-| Frequency prior (by ply and square) | 0.848 | – | – |
+| Frequency prior (by move and square) | 0.848 | – | – |
 | Last seen position | 1.630 | – | – |
+
+Table 2 breaks this down by piece. Overall accuracy is high mainly because most hidden squares are empty (95% correct). Squares holding an enemy piece are labelled correctly 55-87% of the time, depending on the piece. For locating a given piece, the true square is the model's first choice 40-63% of the time for pieces and among its top three 79-85% of the time. The enemy king was located best: 72% of the model's king probability lay within one square of the true king.
+
+**Table 2.** Per-piece results on held-out teams. Accuracy: share of hidden squares holding that piece that the model labels correctly. Top-1 and top-3: how often the true square is the model's most likely, or among its three most likely, squares for that piece.
+
+| Piece | Accuracy | Top-1 | Top-3 |
+|---|---|---|---|
+| Empty square | 0.954 | – | – |
+| Pawn | 0.869 | 21%* | 56%* |
+| Knight | 0.664 | 49% | 85% |
+| Bishop | 0.639 | 46% | 84% |
+| Rook | 0.606 | 40% | 79% |
+| Queen | 0.547 | 63% | 79% |
+| King | 0.547 | 63% | 84% |
+
+*Pawns share probability across several pawns, so the rank of a single pawn understates the model.
+
+The model has known limits. Capture marks older than about six plies carry little information. It never sees where we captured or immediate recaptures. It does not account for unseen promotions (about 3% of positions). When we sampled whole boards from it in two passes, the boards were sometimes incoherent, with too many doubled pawns. This is the same kind of correlation that the bot's independent per-square scoring ignores.
 
 Inside the bot, however, better predictions did not lead to better moves. Flattening the distribution (temperature 3) gave the true board the highest likelihood, which is the best-calibrated setting. But the planner then sampled implausible boards too often, and the sharper temperature 1 won more games (15-8-1, not significant). Other weightings and calibration fixes changed the planner's decisions by at most 0.6 points. Even putting 25% of the weight directly on the true board did not reduce the v11 planner's blunders. Section 4 shows that this was a property of the planner rather than of the belief.
 
@@ -55,9 +79,9 @@ The only clear improvement in the arena came early (Figure 1). Going from v1 to 
 ![Figure 1](figures/fig1_arena.png)
 *Figure 1. Arena score per version, with 95% Wilson intervals (filled: at least 100 games). Scores are not adjusted for opponent strength, and the field got stronger over time.*
 
-After that, we worked in a loop: look at losses, name a type of mistake, add a penalty for it, run a short self-play test, and ship or reject. Table 2 lists what we tried. None of it moved the arena score.
+After that, we worked in a loop: look at losses, name a type of mistake, add a penalty for it, run a short self-play test, and ship or reject. Table 3 lists what we tried. None of it moved the arena score.
 
-**Table 2.** Mistakes we tried to patch.
+**Table 3.** Mistakes we tried to patch.
 
 | Mistake | Patch | Result |
 |---|---|---|
@@ -77,9 +101,9 @@ None of our opponent-modelling attempts helped. Predicting the opponent's move w
 
 Once the evidence pointed at the decision rule, we stopped patching and built a new "lean" bot around an explicit way of handling risk. It draws 512 boards, half from the belief and half uniformly from the tracker's set, so that boards the model underrates still get considered. It scores every move on every board and ranks moves by their conditional value at risk (CVaR), the average over their worst 20% of boards, rather than by the overall average. On top of this we added GT-CFR. It runs regret minimisation over a small game tree that includes the opponent's replies, with Stockfish at the leaves. Two further changes mattered: a candidate list chosen half by value and half by capture safety, and a time budget based on the clock.
 
-Table 3 shows the game sets we ran. The final version scored 20.5/26 (0.79) at the arena time control against a pool of our earlier bots, including 10/16 against v14 over the last three sets. These are small samples against our own bots, and we never submitted this version to the arena, so we treat the result as encouraging rather than proven. Two patterns were consistent even at this scale. GT-CFR beat ranking moves by CVaR alone, and copying more of Obscuro's machinery made the bot worse at our compute budget.
+Table 4 shows the game sets we ran. The final version scored 20.5/26 (0.79) at the arena time control against a pool of our earlier bots, including 10/16 against v14 over the last three sets. These are small samples against our own bots, and we never submitted this version to the arena, so we treat the result as encouraging rather than proven. Two patterns were consistent even at this scale. GT-CFR beat ranking moves by CVaR alone, and copying more of Obscuro's machinery made the bot worse at our compute budget.
 
-**Table 3.** Local game sets against our earlier bots (v8, v11, v14, and v14 with a naive opponent model), in the order we ran them. Score ± 1 standard error, number of games in parentheses. Each row adds to the one above unless it says otherwise.
+**Table 4.** Local game sets against our earlier bots (v8, v11, v14, and v14 with a naive opponent model), in the order we ran them. Score ± 1 standard error, number of games in parentheses. Each row adds to the one above unless it says otherwise.
 
 | Configuration | Clock | Score |
 |---|---|---|
@@ -116,7 +140,7 @@ Our testing process also hid all of this. Of the 35 self-play A/B tests (matches
 
 The biggest mistake was how the planner combined values across boards. It shortlisted moves, scored them with a mix of the average and the worst case over about 16 sampled boards, and then applied risk penalties. We built it this way to be robust when the belief was wrong, but the trade-off went too far: the rule barely responded to the board weights at all. Putting 25% of the weight on the true board changed nothing in v11's planner, while the same change in a plain weighted average cut blunders from 8.9% to 4.1% (Section 4). A risk measure computed over the belief's own distribution, such as the CVaR ranking we used later, keeps some robustness without throwing the belief away.
 
-We also split the time budget badly between the number of boards and the search depth on each one. The planner ran a full engine search on a small number of boards. But a stronger evaluator bought only 1.8 points of blunder rate, and nothing in positions that were still undecided, while the true board was among the 48 sampled boards only 46% of the time. The rebuilt bot went the other way: it scored 512 boards with a cheap, exact capture outcome, and it scored above 0.5 against our earlier PIMC versions before we added any equilibrium search (Table 3).
+We also split the time budget badly between the number of boards and the search depth on each one. The planner ran a full engine search on a small number of boards. But a stronger evaluator bought only 1.8 points of blunder rate, and nothing in positions that were still undecided, while the true board was among the 48 sampled boards only 46% of the time. The rebuilt bot went the other way: it scored 512 boards with a cheap, exact capture outcome, and it scored above 0.5 against our earlier PIMC versions before we added any equilibrium search (Table 4).
 
 Our opponent model was wrong in a way that mattered. The board weights treated the opponent's unseen move as uniformly random among legal moves. Real players give a hidden check when one is available 16% of the time, compared with 5% under that model. As a result we underrated exactly the boards where our king was in danger, by 2-9x, and these showed up as king captures in the rebuilt bot's losses.
 
