@@ -43,4 +43,4 @@ ax.set_xlabel('change in blunder rate vs v11 planner under fog (percentage point
 ax.tick_params(axis='x', labelsize=7, colors=INK2); ax.tick_params(axis='y', length=0)
 for sp in ('top', 'right', 'left'): ax.spines[sp].set_visible(False)
 ax.spines['bottom'].set_color('#cccccc')
-fig.tight_layout(); fig.savefig(f'{R}/figures/fig2_blunders.png'); print('ok')
+fig.tight_layout(); fig.savefig(f'{R}/figures/fig4_blunders.png'); print('ok')

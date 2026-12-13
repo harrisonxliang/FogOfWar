@@ -117,8 +117,14 @@ while j < len(lines):
             j += 1
         src = m_img.group(1)
         dst = 'figures/' + Path(src).name
+        try:                      # print at the figure's own size (200 dpi PNG), capped at 0.92 of a 6.5in line
+            import struct
+            png = (SRC.parent / src).read_bytes()[16:20]
+            frac = min(0.92, struct.unpack('>I', png)[0] / 200 / 6.5)
+        except Exception:
+            frac = 0.92
         body.append('\\begin{figure}[htbp]\n\\centering\n'
-                    f'\\includegraphics[width=0.92\\linewidth]{{{dst}}}\n'
+                    f'\\includegraphics[width={frac:.2f}\\linewidth]{{{dst}}}\n'
                     f'\\caption{{{inline(cap)}}}\n\\end{{figure}}\n')
         j += 1
         continue
