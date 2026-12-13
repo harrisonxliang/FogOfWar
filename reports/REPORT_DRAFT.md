@@ -1,4 +1,4 @@
-# Good Beliefs, Bad Decisions: Diffusion-Weighted Board Tracking in Fog-of-War Chess
+# Diffusion Beliefs for Fog-of-War Chess
 
 **Team "baby there's no plane":** Harrison Liang, David Coll, Christine Onianwa
 
