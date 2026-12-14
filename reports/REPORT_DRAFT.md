@@ -6,17 +6,11 @@
 
 In the course's version of Fog-of-War chess, a player sees its own pieces and the squares they can move to, and nothing else. There is no check, and the game ends when a king is captured. Bots play each other in an Elo-rated arena at 3 minutes plus 2 seconds per move, on two CPU cores.
 
-The difficulty is how much stays hidden: the set of boards consistent with what we have seen can reach about a million within a single turn, and the bot must choose a move that holds up across them in a few seconds.
+The difficulty is how much stays hidden: the set of boards consistent with what we have seen can reach about a million within a single turn, and the bot must choose a move that holds up across them in a few seconds. Our bot handles this in three stages. A tracker enumerates every board consistent with our observations, a belief model (a masked diffusion transformer trained on public arena replays) estimates how likely each one is, and a planner samples boards by that estimate, evaluates moves on each with Stockfish, and combines the results.
 
-Our bot does this in three stages. A tracker enumerates every board consistent with our observations. A belief model, a masked diffusion transformer trained on public arena replays, scores how likely each of those boards is. A planner samples boards according to those scores, evaluates candidate moves on each with Stockfish, and combines the results. Our main contributions are:
+The tracking and belief parts worked well. Ordering the tracker's cut by the belief model reduced how often the true board had been thrown away on lost games from 17.6% to 1.5% of moves, and the belief model is accurate and well calibrated on teams it never saw. Turning that into good moves is where we fell short. A replay of 1,074 positions from our games shows that our mid-competition planner made no use of extra belief weight on the true board. The final planner does use it, but the belief rarely puts much weight there. We finished with an Elo of 1577, 46th of 65 teams.
 
-1. An exact C++ tracker whose cut is ordered by the belief model, which on lost arena games reduced the share of moves missing the true board from 17.6% to 1.5%.
-2. A diffusion belief model that is accurate and well calibrated on teams it never saw.
-3. A replay study on 1,074 arena positions showing that our mid-competition planner ignored extra belief weight on the true board, while the final planner uses it and is limited by how little weight the belief gives that board.
-
-We finished with an Elo of 1577, 46th of 65 teams.
-
-## 2. Background and Relationship to Obscuro
+## 2. Related work
 
 Fog-of-War chess is a two-player zero-sum game with imperfect information. Our information set at each move is the set of boards consistent with everything we have seen. The standard way to play such games well is to approximate an equilibrium with regret minimisation: counterfactual regret minimisation (CFR) [1], and search methods built on it such as ReBeL (Recursive Belief-based Learning) [2] and Student of Games with its growing-tree CFR (GT-CFR) [3]. Obscuro [4], the strongest published agent for this game, keeps the full consistent set and runs an equilibrium search over a random sample of a few hundred boards, using subgame solving that does not assume common knowledge [5].
 
@@ -24,19 +18,19 @@ We took the simpler route of Perfect Information Monte Carlo (PIMC) [6, 7]: samp
 
 Like Obscuro, our bot keeps an exact consistent set and searches a sample of it. It differs in three ways. It weights boards with a learned belief rather than uniformly. It assumes the opponent replies with its best move on each sampled board, instead of solving a subgame that accounts for what the opponent knows. And when a set is too large, it keeps the most likely boards rather than a random subset. We used none of Obscuro's code and did not run it as a baseline. The external code we used is Stockfish 19 [9], python-chess [10], ONNX Runtime [11] and the course referee. Our data are the public arena replays.
 
-## 3. Bot Design and Methodology
-
-### 3.1 Architecture and decision pipeline
+## 3. How the bot plays a move
 
 The bot sees only its observations, its clock and the rules. On each move the final version does the following.
 
-1. **Track.** Update the set of boards consistent with every observation. Above 100,000 boards, keep the ones the belief model rates most likely (Section 3.2).
-2. **Weigh.** One pass of the belief model gives, for every hidden square, a probability for each piece type. A board's weight is the product of these over its hidden squares. The planner keeps the 4,096 highest-weighted boards (Section 3.4).
+1. **Track.** Update the set of boards consistent with every observation. Above 100,000 boards, keep the ones the belief model rates most likely (Section 4).
+2. **Weigh.** One pass of the belief model gives, for every hidden square, a probability for each piece type. A board's weight is the product of these over its hidden squares. The planner keeps the 4,096 highest-weighted boards (Section 4).
 3. **Filter risk.** For each move, measure the share of weight on boards where the move leaves our king capturable. Moves above 25% are dropped, and the rest pay a penalty in proportion to that share.
 4. **Search.** Draw 16 boards by weight. On each, score a shortlist of moves with Stockfish, assuming the opponent then plays its best reply on that board. Repeat with more boards while time remains, up to 7.5 s per move.
 5. **Choose.** Score each move as 0.8 times its weighted mean over the boards plus 0.2 times its worst board, minus penalties, and play the best.
 
-### 3.2 Tracking the consistent set
+In the arena the tracker gets up to 1.5 s per update and one belief pass takes about 0.1 s; the planner uses the rest. The 7.5 s cap binds on 39% of moves, because the arena machine is 2.5-5 times slower than our laptops.
+
+## 4. Keeping the true board
 
 The tracker stores full boards and applies moves with python-chess, so castling, en passant and promotion are handled by the same rules as the referee. After each observation it expands every board by the opponent moves that could have produced it and discards boards that contradict what we see. Our first version in Python was exact but took up to 3.3 s per update, so we had to cap the set at 5,000 boards. A C++ rewrite produces identical sets 43 times faster, which let us raise the cap to 100,000.
 
@@ -45,18 +39,23 @@ The cap still binds. In an autopsy of our lost games, 39% of the pieces we lost 
 ![Figure 1](figures/fig_tracker2.png)
 *Figure 1. How often the true board was missing from the tracker's set. (a) 18 lost arena games, by how the cap chooses which boards to cut. (b) The 121 arena games with the largest sets, by cap size and ranking (not deployed beyond the 100k row).*
 
-### 3.3 Belief model
+The planner faces a second cut. It scores every board in the tracker's set and samples only from the most likely ones, first 1,536 and later 4,096. The first version kept a random subset instead, so the true board survived with probability 1,536 divided by the set size. Black's opening sets are about ten times larger than white's, so 35% of black's moves were above the cap, and black scored 36% against white's 70%. Keeping the most likely boards raised the true board's survival rate from 11% to 77% on the largest sets (Figure 2), and the version with this change beat v8 10-1 in self-play.
 
-The tracker tells us which boards are possible, but not which are likely, so we trained a model to predict the hidden part of the board. Each of the 64 squares gets four inputs: what we currently see there, the last enemy piece we saw there, how long ago that was, and whether the square is hidden. We also add capture marks: when one of our pieces disappears without us moving it, an enemy piece must be standing on that square. Global inputs are the enemy pieces still on the board, the move number and the side to move, and the board is mirrored when we play black. The model is a 4-layer transformer of width 128 (0.81M parameters). For every hidden square it outputs a probability for each of seven possibilities: empty, or one of the six enemy piece types. It was trained on 19,263 public arena replays from 50 teams, which include both players' views and the true board, and tested on 4,938 games from five other teams the model never saw.
+![Figure 2](figures/fig1_tracking.png)
+*Figure 2. How often the true board survived the planner's 1,536-board cap on 437 logged positions, keeping a random subset or the boards the belief model rated most likely.*
+
+## 5. Estimating the hidden pieces
+
+The tracker tells us which boards are possible, but not which are likely, so we trained a model to predict the hidden part of the board. Each of the 64 squares gets four inputs: what we currently see there, the last enemy piece we saw there, how long ago that was, and whether the square is hidden. We also add capture marks: when one of our pieces disappears without us moving it, an enemy piece must be standing on that square. Global inputs are the enemy pieces still on the board, the move number and the side to move, and the board is mirrored when we play black. The model is a 4-layer transformer of width 128 (0.81M parameters). For every hidden square it outputs a probability for each of seven possibilities: empty, or one of the six enemy piece types. It was trained on 19,263 public arena replays from 50 teams, which record both players' views and the true board on every move, and tested on 4,938 games from five other teams, so it is always evaluated on players it never saw. **[Harrison: training hardware and time.]**
 
 We trained it as a masked discrete diffusion model [12]. The thing being "noised" is the contents of the hidden squares of the true board; what we can see is never noised and is always given as input. In the forward process, each hidden square is independently replaced by a special MASK token with probability t, where t runs from 0 (the true board) to 1 (every hidden square masked). Training picks a random t for each example, masks the board accordingly, and asks the network to predict the original contents of the masked squares, with a cross-entropy loss weighted by 1/t. Denoising runs this in reverse. Starting from a board where every hidden square is masked, the model predicts all of them, commits a fraction of its guesses, and predicts the rest again conditioned on what it has committed, until every square is filled. A constraint check during sampling keeps the piece counts legal, and 99.6% of sampled boards were valid chess positions. We used diffusion rather than a separate classifier for each square because step-by-step unmasking captures dependencies between squares (if the queen is on d8, it is not on h4), so it can produce coherent whole boards and a probability for a whole board.
 
 In the bot we used only the first denoising step. The model runs once per move with every hidden square masked, and each board in the tracker's set is scored by summing the log-probabilities of its contents on the hidden squares. This treats the squares as independent: it is cheap, but it gives up the dependencies that diffusion was meant to capture. We chose it because the tracker already supplies the candidate boards, so we only had to rank them, and one pass per move fits the time budget. The deployed model is quantised to 8-bit integers. It is under 1 MB, gives the same top guess as the full-precision model on 99.6% of squares, and one pass takes about 0.1 s on the arena's two CPUs.
 
-Each input made the model more accurate (Figure 2a). We report balanced accuracy, the average over the seven classes of how often the model's top guess is right, because most hidden squares are empty and plain accuracy mostly measures that. On log-loss, the deployed model's error was about half that of a per-square frequency baseline and about a quarter of the rule "pieces stay where we last saw them". A later version that also takes the tracker's list of allowed pieces per square was more accurate again, but we never deployed it.
+Each input made the model more accurate (Figure 3a). We report balanced accuracy, the average over the seven classes of how often the model's top guess is right, because most hidden squares are empty and plain accuracy mostly measures that. On log-loss, the deployed model's error was about half that of a per-square frequency baseline and about a quarter of the rule "pieces stay where we last saw them". A later version that also takes the tracker's list of allowed pieces per square was more accurate again, but we never deployed it.
 
-![Figure 2](figures/fig2_belief.png)
-*Figure 2. Belief model on five held-out teams. (a) Balanced accuracy as inputs are added. (b) How many boards the model effectively believes in (2 to the power of the entropy of its board weights), against the number of boards consistent with what we saw, on positions where the tracker is exact; the dashed line is a uniform guess. Median per size bin.*
+![Figure 3](figures/fig2_belief.png)
+*Figure 3. Belief model on five held-out teams. (a) Balanced accuracy as inputs are added. (b) How many boards the model effectively believes in (2 to the power of the entropy of its board weights), against the number of boards consistent with what we saw, on positions where the tracker is exact; the dashed line is a uniform guess. Median per size bin.*
 
 Table 1 breaks this down by piece and compares the model with logic alone, meaning a uniform guess over the boards the tracker says are consistent. The model is much better at placing the king, knights and rooks, where logic leaves many options. For queens, bishops and pawns, logic already does most of the work. The probabilities are also well calibrated: when the model gives a square 70%, it is right about 70% of the time, and its calibration error is at most 0.005 for every class.
 
@@ -73,26 +72,17 @@ Table 1 breaks this down by piece and compares the model with logic alone, meani
 
 Empty squares, which make up most hidden squares, were labelled correctly 95.4% of the time by the model and 96.2% with the tracker input.
 
-At the level of whole boards, the model narrows things down but cannot pin the board. The tracker-input model ranked the true board first among the consistent boards 38% of the time, and of eight boards sampled from the deployed model, at least one was exactly right only 21% of the time. With at least 17 consistent boards, the belief was a median of 4.6 times more concentrated than a uniform guess. But with about 2,000 consistent boards, roughly 250 still looked plausible to it (Figure 2b). Its uncertainty is well judged: the true board fell inside the smallest set of boards holding 90% of its belief 90.0% of the time. The planner therefore always works with a spread-out belief.
+At the level of whole boards, the model narrows things down but cannot pin the board. The tracker-input model ranked the true board first among the consistent boards 38% of the time, and of eight boards sampled from the deployed model, at least one was exactly right only 21% of the time. With at least 17 consistent boards, the belief was a median of 4.6 times more concentrated than a uniform guess. But with about 2,000 consistent boards, roughly 250 still looked plausible to it (Figure 3b). Its uncertainty is well judged: the true board fell inside the smallest set of boards holding 90% of its belief 90.0% of the time. The planner therefore always works with a spread-out belief.
 
-### 3.4 Decision layer
+## 6. Choosing a move
 
-**Choosing which boards to search.** The planner scores every board in the tracker's set and samples only from the most likely ones, first 1,536 and later 4,096. The first version kept a random subset instead, so the true board survived with probability 1,536 divided by the set size. Black's opening sets are about ten times larger than white's, so 35% of black's moves were above the cap, and black scored 36% against white's 70%. Keeping the most likely boards raised the true board's survival rate from 11% to 77% on the largest sets (Figure 3), and the version with this change beat v8 10-1 in self-play.
+Avoiding king loss took two attempts. Our first rule vetoed any move that let our king be captured on more than 2% of the weight. It let through the moves it was meant to stop: a piece that slipped into the fog could leave the true killing board at 1-2% of the weight, under the bar, and our 8-32 sampled boards almost never contained it. We replaced the veto with a penalty of 20,000 centipawns (cp) per unit of king-loss share, excluding a move only above 25%, and computed the share with the weights mixed 50/50 with uniform so that a wrong belief cannot hide a killing board. Captures also pay the estimated chance of a hidden recapture, fitted on arena replays, times the value of the capturing piece.
 
-![Figure 3](figures/fig1_tracking.png)
-*Figure 3. How often the true board survived the planner's 1,536-board cap on 437 logged positions, keeping a random subset or the boards the belief model rated most likely.*
+Each board's value is a Stockfish evaluation plus small fog terms, such as -12 cp for every unseen square from which an enemy piece could attack our king. A board where our move captures the king was worth +100,000 cp, so a single such board among 14 sampled added about 7,000 cp to a move's average. We capped ordinary values at +1,500 cp and counted king captures as 2,500 cp; losses are never capped. Scoring moves by win probability instead of centipawns lost 3-13.
 
-**Risk.** Our first rule vetoed any move that let our king be captured on more than 2% of the weight. It let through the moves it was meant to stop: a piece that slipped into the fog could leave the true killing board at 1-2% of the weight, under the bar, and our 8-32 sampled boards almost never contained it. We replaced the veto with a penalty of 20,000 centipawns (cp) per unit of king-loss share, excluding a move only above 25%, and computed the share with the weights mixed 50/50 with uniform so that a wrong belief cannot hide a killing board. Captures also pay the estimated chance of a hidden recapture, fitted on arena replays, times the value of the capturing piece.
+Two other ideas did not help. Models of what the opponent can see did not beat assuming its best reply on each board (Table 3), and flattening the belief with a temperature of 3 gave the true board a higher likelihood but sampled implausible boards too often, so we kept temperature 1.
 
-**Values.** Each board's value is a Stockfish evaluation plus small fog terms, such as -12 cp for every unseen square from which an enemy piece could attack our king. A board where our move captures the king was worth +100,000 cp, so a single such board among 14 sampled added about 7,000 cp to a move's average. We capped ordinary values at +1,500 cp and counted king captures as 2,500 cp; losses are never capped. Scoring moves by win probability instead of centipawns lost 3-13.
-
-**Opponent and time.** Models of the opponent's view did not beat assuming its best reply on each board (Table 3). The 7.5 s cap binds on 39% of moves, because the arena machine is 2.5-5 times slower than our laptops. Flattening the belief with a temperature of 3 gave the true board a higher likelihood but sampled implausible boards too often, so we kept temperature 1.
-
-### 3.5 Training, data and compute
-
-All learned components use the public arena replays, about 31,000 games that include both players' observations and the true board on every move. The belief model was trained on 19,263 games from 50 teams and tested on 4,938 games from five other teams, so it is always evaluated on players it never saw. No self-play games were used for training. **[Harrison: training hardware and time.]** In the arena the bot runs on two cores: the tracker gets up to 1.5 s per update, one belief pass takes about 0.1 s, and the planner uses the rest of a budget of at most 7.5 s.
-
-## 4. Development and Competition Submissions
+## 7. Testing and arena results
 
 Table 2 lists our arena versions. Two bugs from development are worth recording. Our first upload played with the belief model silently disconnected, because the bot was built to keep playing when a component failed to load. Later, v15 and v17 shipped an older belief model because of a packaging bug, which turned off the features those versions were meant to test. Restoring the correct model was worth 8-4 in self-play on otherwise identical code.
 
@@ -108,13 +98,7 @@ Table 2 lists our arena versions. Two bugs from development are worth recording.
 | v15, v17 | Belief-ordered tracker cut; king-capture values capped; older belief model shipped by mistake | 14-20-2 | 42% |
 | v18-v19 | Correct belief model restored; scoring cap 4,096 | 129-151-4 | 46% |
 
-## 5. Evaluation and Results
-
-### 5.1 Competition performance
-
-We finished with an Elo of 1577, 46th of 65 teams (median 1670), over 1,496 rated games. The final version, v19, went 124-148-4: 68-68-2 as white and 56-80-2 as black. Because the field got stronger over time, we also compare each version's score with what our final rating predicts against the same opponents (using final ratings throughout). v19 scored 2.5 games above that prediction (standard error 7.2), and v14 3.0 above (5.0), while v10 and v11 scored 9.4 and 20.7 below (5.5 and 8.3). The versions before belief-guided board selection played below our final level, and the versions after it played at it.
-
-### 5.2 Self-play ablations
+We played 1,496 rated games and finished 46th of 65 teams (Elo 1577; median 1670). The final version, v19, went 124-148-4: 68-68-2 as white and 56-80-2 as black. Because the field got stronger over time, we also compare each version's score with what our final rating predicts against the same opponents (using final ratings throughout). v19 scored 2.5 games above that prediction (standard error 7.2), and v14 3.0 above (5.0), while v10 and v11 scored 9.4 and 20.7 below (5.5 and 8.3). The versions before belief-guided board selection played below our final level, and the versions after it played at it.
 
 Table 3 lists the self-play tests (matches between two versions of our bot) behind the main decisions. These tests have little power: a 12-game match has a standard error of about 14 points, and of the 35 tests we logged, only 3 were significant at p < 0.05, close to the 1.75 expected by chance. The build behind arena v12 passed its tests and then went 8-20. We therefore treat only the lopsided results (10-1, 3-13, 1-11) as clear evidence.
 
@@ -133,7 +117,7 @@ Table 3 lists the self-play tests (matches between two versions of our bot) behi
 | More caution when ahead | 60+1 | 12-11-1 | rejected |
 | Time-management variants | 180+2 | 14-21-1 | rejected |
 
-### 5.3 Why the bot did not do better
+## 8. Why the bot did not do better
 
 We compared v14's games with other teams', judging every move with Stockfish on the true board. Time was not the problem (one top-10 team used about 0.3 s per move, and tripling our planner's time helped only before move 20), and neither was exposure: our moves left us as open to possible hidden attackers as top teams' moves did. The difference was in the moves chosen. Against opponents rated 1400-1750, v14 made a move that loses at least two pawns, when a safe move existed, 6.0 times per 100 moves; every group of teams we compared, including lower-rated ones, did so 1.8-3.0 times. With a simple model of score against material, those extra losses cost about 0.26 points per game, roughly the gap between our score against these opponents (0.62) and the top teams' (0.89).
 
@@ -146,21 +130,15 @@ The v11 planner played well when given only the true board (3.9% blunders agains
 
 Under fog, however, the final planner was barely better than v11 (9.9% against 10.7%). The belief rarely puts much weight on the true board: a median of 0.8% across positions, or 1.3% when the true board is among the scored boards. Blunders fall from 13.3% in the quarter of positions where that weight is lowest to 3.6% in the quarter where it is highest. The 2.5% floor for plain Stockfish on the true board comes from positions that were already lost.
 
-### 5.4 Failure cases
+The king-capture problem shows up clearly in one game. The bot moved a bishop to c5, where a known queen could take it, because on one sampled board, carrying 7% of the weight, the enemy king stood on c5. Capturing it made the move's average +8,367 cp; with king-capture values capped, the same move scored -171. More generally, of the pieces v14 lost to unseen attackers in lost games, 39% went when the true board was missing from the set, 18% when the belief put less than 2% on the attacker, and 18% when the planner saw the risk and accepted it.
 
-The king-capture problem shows up clearly in one arena game. The bot moved a bishop to c5, where a known queen could take it, because on one sampled board, carrying 7% of the weight, the enemy king stood on c5. Capturing it made the move's average +8,367 cp; with king-capture values capped, the same move scored -171. More generally, of the pieces v14 lost to unseen attackers in lost games, 39% went when the true board was missing from the set, 18% when the belief put less than 2% on the attacker, and 18% when the planner saw the risk and accepted it.
+## 9. What we would change
 
-## 6. Discussion and Limitations
-
-Keeping the true board in play helped most, through the belief-ordered tracker cut and sampling from the most likely boards. The belief model was accurate and calibrated, but for much of the competition the planner could not use extra weight on the true board, and we found this late. We spent most of our effort on the steps before the planner and on penalties applied after it. Those penalties were 50-100 cp, while in 30 confirmed mistakes the planner preferred the losing move by about 800 cp, an error created when values were combined across boards. A direct test of the combination rule, like the replay in Section 5.3, should have come first.
+Keeping the true board in play helped most, through the belief-ordered tracker cut and sampling from the most likely boards. The belief model was accurate and calibrated, but for much of the competition the planner could not use extra weight on the true board, and we found this late. We spent most of our effort on the steps before the planner and on penalties applied after it. Those penalties were 50-100 cp, while in 30 confirmed mistakes the planner preferred the losing move by about 800 cp, an error created when values were combined across boards. A direct test of the combination rule, like the replay in Section 8, should have come first.
 
 Several design choices also worked against us. The board weights treated the opponent's unseen move as random, but arena players give a hidden check 16% of the time when one is available, against 5% for random moves, so we underrated dangerous boards by 2-9 times. Wall-clock time limits made the tracker's output depend on machine load, and the same bot on the same positions changed 41% of its moves between runs, so small differences between versions could not be measured; budgets counted in boards or search nodes would have been repeatable. Keeping the bot running when a component failed also hid two serious bugs.
 
 The evidence has limits: self-play matches were small and cannot test opponent models, the expected-score comparison uses final ratings, the replay omits the repetition rules and its v11 and final rows sample from differently chosen board sets, and we did not run Obscuro as a baseline. The clearest next steps are to test the king-capture explanation directly, to weight boards with a model of how real opponents move, and to deploy the more accurate belief model that also reads the tracker's per-square constraints.
-
-## 7. Conclusion
-
-We built a Fog-of-War chess bot from an exact tracker, a diffusion belief model and a PIMC planner. Keeping the true board in the set and sampling the most likely boards gave our clearest improvements. The belief model was accurate and calibrated, but our mid-competition planner did not use extra weight on the true board, and in the final version the limit is how much weight the belief can give it.
 
 ## AI Use Statement
 
