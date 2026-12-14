@@ -26,13 +26,19 @@
 \maketitle
 \vspace{-2.5em}
 
+\begin{abstract}
+
+We built a bot for the course's Fog-of-War chess arena from three parts: an exact C++ tracker of every board consistent with our observations, a masked discrete diffusion model that estimates how likely each of those boards is, and a Perfect Information Monte Carlo planner that evaluates moves with Stockfish on boards sampled from that estimate. Unlike Obscuro, which samples consistent boards uniformly and solves subgames over them, we weight boards with a learned belief and keep the most likely ones whenever the set must be cut. Ordering the tracker's cut by belief reduced how often the true board was missing in lost games from 17.6\% to 1.5\% of moves, and the belief model is well calibrated on teams it never saw. We finished 46th of 65 teams (Elo 1577). The main lesson comes from replaying 1,074 arena positions: having the true board among the candidates is not enough. The final planner blunders far less when the true board carries 25\% of the weight (9.9\% to 5.7\%), but the belief usually gives it under 1\%.
+
+\end{abstract}
+
 \section{Introduction}
 
 In the course's version of Fog-of-War chess, a player sees its own pieces and the squares they can move to, and nothing else. There is no check, and the game ends when a king is captured. Bots play each other in an Elo-rated arena at 3 minutes plus 2 seconds per move, on two CPU cores.
 
 The set of boards consistent with what we have seen can reach about a million within a single turn, and the bot must choose a move that holds up across them in a few seconds. Our bot handles this in three stages. A tracker enumerates every board consistent with our observations, a belief model (a masked diffusion transformer trained on public arena replays) estimates how likely each one is, and a planner samples boards by that estimate, evaluates moves on each with Stockfish, and combines the results.
 
-Our main finding is that keeping the true board among the candidates is necessary but not enough. Ordering the tracker's cut by the belief model reduced how often the true board had been thrown away in lost games from 17.6\% to 1.5\% of moves, and the belief model is accurate and well calibrated on teams it never saw. But a replay of 1,074 positions from our games shows that the true board's presence does little unless the belief gives it real weight, and it usually does not: the median weight on the true board is 0.8\%. When we gave the true board 25\% of the weight, the final planner's blunder rate fell from 9.9\% to 5.7\%. Our mid-competition planner could not use even that much weight, a separate problem we found late. We finished with an Elo of 1577, 46th of 65 teams.
+Our main finding is that keeping the true board among the candidates is necessary but not enough. Belief-ordered cuts keep it in the set far more often (Section 3.2), but the replay in Section 5.2 shows that its presence does little unless the belief gives it real weight, which it rarely does. Our mid-competition planner could not use even large weights, a separate problem we found late (Section 5.2). We finished 46th of 65 teams with an Elo of 1577.
 
 \section{Background and Relationship to Obscuro}
 
@@ -134,18 +140,18 @@ Table 2 lists our arena versions. Two bugs from development are worth recording.
 
 \begin{table}[htbp]
 \centering\small
-\caption{Arena versions and final records (wins-losses-draws). v13 and v16 were experimental builds outside the main line (16 and 124 games) and are omitted.}
-\begin{tabularx}{\linewidth}{lXll}
+\caption{Arena versions and final records (wins-losses-draws). Dates are when each version played its arena games (US Eastern). v13 and v16 were experimental builds outside the main line (16 and 124 games) and are omitted.}
+\begin{tabularx}{\linewidth}{lXXXX}
 \toprule
-\textbf{Versions} & \textbf{Main change} & \textbf{W-L-D} & \textbf{Score} \\
+\textbf{Dates} & \textbf{Versions} & \textbf{Main change} & \textbf{W-L-D} & \textbf{Score} \\
 \midrule
-v1 & Tracker and planner; belief model not yet connected & 30-143-3 & 18\% \\
-v2-v9 & Belief weighting, C++ kernel and king-loss penalty (v4); capture marks (v8) & 61-93-0 & 40\% \\
-v10-v11 & Stockfish on each board; 7.5 s move cap & 217-308-7 & 41\% \\
-v12 & Sharper belief weights; capture-risk penalty & 8-20-0 & 29\% \\
-v14 & Most likely boards kept at the scoring cap & 70-72-4 & 49\% \\
-v15, v17 & Belief-ordered tracker cut; king-capture values capped; older belief model shipped by mistake & 14-20-2 & 42\% \\
-v18-v19 & Correct belief model restored; scoring cap 4,096 & 129-151-4 & 46\% \\
+Nov 30-Dec 1 & v1 & Tracker and planner; belief model not yet connected & 30-143-3 & 18\% \\
+Dec 1-2 & v2-v9 & Belief weighting, C++ kernel and king-loss penalty (v4); capture marks (v8) & 61-93-0 & 40\% \\
+Dec 3-6 & v10-v11 & Stockfish on each board; 7.5 s move cap & 217-308-7 & 41\% \\
+Dec 4 & v12 & Sharper belief weights; capture-risk penalty & 8-20-0 & 29\% \\
+Dec 7-8 & v14 & Most likely boards kept at the scoring cap & 70-72-4 & 49\% \\
+Dec 7-8 & v15, v17 & Belief-ordered tracker cut; king-capture values capped; older belief model shipped by mistake & 14-20-2 & 42\% \\
+Dec 9-11 & v18-v19 & Correct belief model restored; scoring cap 4,096 & 129-151-4 & 46\% \\
 \bottomrule
 \end{tabularx}
 \end{table}
